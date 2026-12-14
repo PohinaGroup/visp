@@ -74,6 +74,7 @@ import {
 	configureVideoCapture,
 	resolvePublishPathId,
 } from "../lib/configure-video-capture";
+import { useHingeDevice } from "../lib/hinge";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
 import {
@@ -214,6 +215,7 @@ function confirmHandover(message: string) {
 
 export default function Index() {
 	const window = useWindowDimensions();
+	const { hinged } = useHingeDevice();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
 	const attachCamera = useCallback((node: VispSrtViewRef | null) => {
@@ -1256,6 +1258,7 @@ export default function Index() {
 		<View style={styles.container}>
 			<StatusBar style="light" />
 			<VispSrtView
+				hinged={hinged}
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}

@@ -179,6 +179,9 @@ final class VispSrtView: ExpoView {
   let onAudioLevel = EventDispatcher()
   let onStats = EventDispatcher()
 
+  /// True on a device with a hinge (iPhone Duo). Gates Duo-only behaviour.
+  var hinged = false
+
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?
   private var backgroundCameraAccessEnabled = false
