@@ -373,7 +373,7 @@ extension SRTSocket: AsyncRunner {
     guard !isRunning else {
       return
     }
-    let stream = AsyncStream<Data> { continuation in
+    let stream = AsyncStream<Data>(bufferingPolicy: .bufferingNewest(1024)) { continuation in
       self.outputs = continuation
     }
     Task {

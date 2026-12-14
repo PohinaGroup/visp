@@ -592,6 +592,16 @@ class VispSrtView(context: Context, appContext: AppContext) :
   // Rendered once: the mark never changes, only its visibility and corner.
   private val watermarkBitmap: Bitmap by lazy { renderWatermarkOverlay() }
   private var overlayFilter: ImageObjectFilterRender? = null
+  private var overlayCompositeBitmap: Bitmap? = null
+  private var overlayCompositeCanvas: Canvas? = null
+  private var cachedCameraCapabilities: List<CameraCapability>? = null
+  private val chatHexRegex = Regex("^#[0-9A-Fa-f]{6}$")
+  private val chipBgPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+  private val chipTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+    textAlign = Paint.Align.CENTER
+    typeface = android.graphics.Typeface.DEFAULT_BOLD
+  }
+  private val chipRect = RectF()
   private var amplitudeEffect: PeakAmplitudeEffect? = null
   private var audioMuted = false
   private var lastAudioLevelAt = 0L
@@ -1500,14 +1510,24 @@ class VispSrtView(context: Context, appContext: AppContext) :
     if (chat == null && captions == null && !watermarkVisible) {
       if (overlayFilter != null) current.getGlInterface().setFilter(NoFilterRender())
       overlayFilter = null
+      overlayCompositeCanvas = null
+      overlayCompositeBitmap?.recycle()
+      overlayCompositeBitmap = null
       return
     }
     val portrait = preparedRotation == 90 || preparedRotation == 270
     val selected = configuration ?: return
     val frameWidth = if (portrait) selected.height else selected.width
     val frameHeight = if (portrait) selected.width else selected.height
-    val composite = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
-    val canvas = Canvas(composite)
+    var composite = overlayCompositeBitmap
+    if (composite == null || composite.isRecycled || composite.width != frameWidth || composite.height != frameHeight) {
+      composite?.recycle()
+      composite = Bitmap.createBitmap(frameWidth, frameHeight, Bitmap.Config.ARGB_8888)
+      overlayCompositeBitmap = composite
+      overlayCompositeCanvas = Canvas(composite)
+    }
+    val canvas = overlayCompositeCanvas ?: Canvas(composite).also { overlayCompositeCanvas = it }
+    canvas.drawColor(Color.TRANSPARENT, android.graphics.PorterDuff.Mode.CLEAR)
     if (chat != null) {
       val margin = (minOf(frameWidth, frameHeight) * 0.04f).toInt().coerceAtLeast(24)
       val left = if (chatCorner.endsWith("right")) frameWidth - chat.width - margin else margin
@@ -1611,25 +1631,29 @@ class VispSrtView(context: Context, appContext: AppContext) :
     }
     return runCatching {
       val connection = url.openConnection() as HttpURLConnection
-      connection.connectTimeout = 5_000
-      connection.readTimeout = 5_000
-      connection.instanceFollowRedirects = false
-      connection.connect()
-      if (connection.responseCode != 200 || connection.contentLengthLong > 1_500_000) return null
-      val output = ByteArrayOutputStream()
-      connection.inputStream.use { input ->
-        val buffer = ByteArray(8_192)
-        while (true) {
-          val count = input.read(buffer)
-          if (count < 0) break
-          if (output.size() + count > 1_500_000) return null
-          output.write(buffer, 0, count)
+      try {
+        connection.connectTimeout = 5_000
+        connection.readTimeout = 5_000
+        connection.instanceFollowRedirects = false
+        connection.connect()
+        if (connection.responseCode != 200 || connection.contentLengthLong > 1_500_000) return null
+        val output = ByteArrayOutputStream()
+        connection.inputStream.use { input ->
+          val buffer = ByteArray(8_192)
+          while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            if (output.size() + count > 1_500_000) return null
+            output.write(buffer, 0, count)
+          }
         }
+        val bytes = output.toByteArray()
+        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
+        chatImageCache.put(value, bitmap)
+        bitmap
+      } finally {
+        connection.disconnect()
       }
-      val bytes = output.toByteArray()
-      val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: return null
-      chatImageCache.put(value, bitmap)
-      bitmap
     }.getOrNull()
   }
 
@@ -1687,7 +1711,11 @@ class VispSrtView(context: Context, appContext: AppContext) :
     var y = padding
     rows.forEach { (message, bodyLayout, rowHeight) ->
       val opacity = ((message["opacity"] as? Number)?.toFloat() ?: 1f).coerceIn(0f, 1f)
-      val layer = canvas.saveLayerAlpha(0f, 0f, bitmap.width.toFloat(), bitmap.height.toFloat(), (opacity * 255).toInt())
+      val layer = if (opacity < 0.999f) {
+        canvas.saveLayerAlpha(0f, y.toFloat(), width.toFloat(), (y + rowHeight).toFloat(), (opacity * 255).toInt())
+      } else {
+        -1
+      }
       canvas.drawRoundRect(RectF(0f, y.toFloat(), width.toFloat(), (y + rowHeight).toFloat()), 14f, 14f, background)
       val sender = message["sender"] as? Map<*, *>
       senderPaint.color = parseChatColor(sender?.get("color") as? String)
@@ -1734,7 +1762,9 @@ class VispSrtView(context: Context, appContext: AppContext) :
       canvas.translate(horizontalPadding.toFloat(), (y + 38).toFloat())
       bodyLayout.draw(canvas)
       canvas.restore()
-      canvas.restoreToCount(layer)
+      if (layer >= 0) {
+        canvas.restoreToCount(layer)
+      }
       y += rowHeight + rowGap
     }
     return bitmap
@@ -1757,20 +1787,17 @@ class VispSrtView(context: Context, appContext: AppContext) :
     background: Int,
     foreground: Int,
   ) {
-    val rect = RectF(x, y, x + 20, y + 20)
-    canvas.drawRoundRect(
-      rect,
-      5f,
-      5f,
-      Paint(Paint.ANTI_ALIAS_FLAG).apply { color = background },
+    chipRect.set(x, y, x + 20, y + 20)
+    chipBgPaint.color = background
+    canvas.drawRoundRect(chipRect, 5f, 5f, chipBgPaint)
+    chipTextPaint.color = foreground
+    chipTextPaint.textSize = if (label.length > 1) 8f else 11f
+    canvas.drawText(
+      label,
+      chipRect.centerX(),
+      chipRect.centerY() - (chipTextPaint.ascent() + chipTextPaint.descent()) / 2,
+      chipTextPaint,
     )
-    val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-      color = foreground
-      textAlign = Paint.Align.CENTER
-      textSize = if (label.length > 1) 8f else 11f
-      typeface = android.graphics.Typeface.DEFAULT_BOLD
-    }
-    canvas.drawText(label, rect.centerX(), rect.centerY() - (paint.ascent() + paint.descent()) / 2, paint)
   }
 
   private fun chatBadgeColor(type: String?): Int = Color.parseColor(
@@ -1785,7 +1812,7 @@ class VispSrtView(context: Context, appContext: AppContext) :
   )
 
   private fun parseChatColor(value: String?): Int =
-    if (value?.matches(Regex("^#[0-9A-Fa-f]{6}$")) == true) Color.parseColor(value) else Color.WHITE
+    if (value != null && chatHexRegex.matches(value)) Color.parseColor(value) else Color.WHITE
 
   private fun validChatCorner(value: String) =
     value in setOf("top-left", "top-right", "bottom-left", "bottom-right")
@@ -1835,6 +1862,7 @@ class VispSrtView(context: Context, appContext: AppContext) :
   }
 
   private fun cameraCapabilities(): List<CameraCapability> {
+    cachedCameraCapabilities?.let { return it }
     val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
     val encoder = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
       .firstOrNull { info ->
@@ -1845,7 +1873,7 @@ class VispSrtView(context: Context, appContext: AppContext) :
       ?.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
       ?.videoCapabilities ?: throw DeviceUnavailableException()
 
-    return listOf(
+    val discovered = listOf(
       "back" to CameraCharacteristics.LENS_FACING_BACK,
       "front" to CameraCharacteristics.LENS_FACING_FRONT,
     ).mapNotNull { (id, facing) ->
@@ -1897,6 +1925,8 @@ class VispSrtView(context: Context, appContext: AppContext) :
         zoomLevels = nativeZoomLevels(manager, characteristics),
       )
     }
+    cachedCameraCapabilities = discovered
+    return discovered
   }
 
   private fun supportsImageStabilization(configuration: VideoConfiguration?): Boolean {

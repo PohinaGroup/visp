@@ -69,22 +69,45 @@ export function openCdpPipe(
 	const reader = Bun.file(output).stream().getReader();
 	const reading = (async () => {
 		const decoder = new TextDecoder();
-		let buffer = "";
+		let chunks: Uint8Array[] = [];
+		let pendingBytes = 0;
+		const flushMessage = (tail: Uint8Array) => {
+			const total = pendingBytes + tail.byteLength;
+			let messageBytes: Uint8Array;
+			if (chunks.length === 0) {
+				messageBytes = tail;
+			} else {
+				messageBytes = new Uint8Array(total);
+				let offset = 0;
+				for (const part of chunks) {
+					messageBytes.set(part, offset);
+					offset += part.byteLength;
+				}
+				if (tail.byteLength > 0) messageBytes.set(tail, offset);
+				chunks = [];
+				pendingBytes = 0;
+			}
+			try {
+				dispatch(decoder.decode(messageBytes));
+			} catch {
+				// A malformed message only affects the command waiting for it.
+			}
+		};
 		try {
 			while (true) {
 				const { done, value } = await reader.read();
 				if (done) break;
-				buffer += decoder.decode(value, { stream: true });
-				let end = buffer.indexOf("\0");
-				while (end >= 0) {
-					const message = buffer.slice(0, end);
-					buffer = buffer.slice(end + 1);
-					try {
-						dispatch(message);
-					} catch {
-						// A malformed message only affects the command waiting for it.
+				let start = 0;
+				while (start < value.byteLength) {
+					const nul = value.indexOf(0, start);
+					if (nul < 0) {
+						const rest = value.subarray(start);
+						chunks.push(rest);
+						pendingBytes += rest.byteLength;
+						break;
 					}
-					end = buffer.indexOf("\0");
+					flushMessage(value.subarray(start, nul));
+					start = nul + 1;
 				}
 			}
 		} catch {

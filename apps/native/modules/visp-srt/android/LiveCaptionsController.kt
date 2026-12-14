@@ -15,6 +15,8 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 import org.json.JSONObject
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
@@ -37,8 +39,14 @@ class LiveCaptionsController(
   private var languageTag = "en-US"
   private var wsUrl: String? = null
   private val pcmLock = Any()
-  private val pcmAccum = ArrayList<Byte>()
   private val chunkBytes = 3_200 * 2
+  private val pcmRing = ByteArray(chunkBytes * 4)
+  private var ringHead = 0
+  private var ringCount = 0
+  private val sendQueue = ArrayBlockingQueue<ByteArray>(4)
+  private val sendExecutor = Executors.newSingleThreadExecutor { runnable ->
+    Thread(runnable, "visp-live-captions-ws").apply { isDaemon = true }
+  }
   private var lastCaption = ""
   private val http = OkHttpClient()
 
@@ -66,7 +74,11 @@ class LiveCaptionsController(
     }
     webSocket?.close(1000, null)
     webSocket = null
-    synchronized(pcmLock) { pcmAccum.clear() }
+    synchronized(pcmLock) {
+      ringHead = 0
+      ringCount = 0
+    }
+    sendQueue.clear()
     publish("")
   }
 
@@ -76,23 +88,59 @@ class LiveCaptionsController(
     val downsampled = downsample44100To16000(buffer) ?: return
     val payload: ByteArray?
     synchronized(pcmLock) {
-      for (b in downsampled) pcmAccum.add(b)
-      if (pcmAccum.size < chunkBytes) {
+      val capacity = pcmRing.size
+      val incoming = downsampled.size
+      if (incoming >= capacity) {
+        System.arraycopy(downsampled, incoming - capacity, pcmRing, 0, capacity)
+        ringHead = 0
+        ringCount = capacity
+      } else {
+        val overflow = (ringCount + incoming) - capacity
+        if (overflow > 0) {
+          ringHead = (ringHead + overflow) % capacity
+          ringCount -= overflow
+        }
+        val tail = (ringHead + ringCount) % capacity
+        val firstPart = minOf(incoming, capacity - tail)
+        System.arraycopy(downsampled, 0, pcmRing, tail, firstPart)
+        if (firstPart < incoming) {
+          System.arraycopy(downsampled, firstPart, pcmRing, 0, incoming - firstPart)
+        }
+        ringCount += incoming
+      }
+      if (ringCount < chunkBytes) {
         payload = null
       } else {
-        payload = ByteArray(chunkBytes)
-        for (i in 0 until chunkBytes) payload[i] = pcmAccum.removeAt(0)
+        val chunk = ByteArray(chunkBytes)
+        val firstPart = minOf(chunkBytes, capacity - ringHead)
+        System.arraycopy(pcmRing, ringHead, chunk, 0, firstPart)
+        if (firstPart < chunkBytes) {
+          System.arraycopy(pcmRing, 0, chunk, firstPart, chunkBytes - firstPart)
+        }
+        ringHead = (ringHead + chunkBytes) % capacity
+        ringCount -= chunkBytes
+        payload = chunk
       }
     }
     if (payload == null) return
-    val socket = webSocket ?: return
-    val body =
-      JSONObject()
-        .put("message_type", "input_audio_chunk")
-        .put("audio_base_64", Base64.encodeToString(payload, Base64.NO_WRAP))
-        .put("commit", false)
-        .put("sample_rate", 16_000)
-    socket.send(body.toString())
+    while (!sendQueue.offer(payload)) {
+      sendQueue.poll()
+    }
+    sendExecutor.execute { drainSendQueue() }
+  }
+
+  private fun drainSendQueue() {
+    while (running.get() && mode.get() == Mode.BETTER) {
+      val chunk = sendQueue.poll() ?: break
+      val socket = webSocket ?: continue
+      val body =
+        JSONObject()
+          .put("message_type", "input_audio_chunk")
+          .put("audio_base_64", Base64.encodeToString(chunk, Base64.NO_WRAP))
+          .put("commit", false)
+          .put("sample_rate", 16_000)
+      socket.send(body.toString())
+    }
   }
 
   private fun downsample44100To16000(input: ByteArray): ByteArray? {

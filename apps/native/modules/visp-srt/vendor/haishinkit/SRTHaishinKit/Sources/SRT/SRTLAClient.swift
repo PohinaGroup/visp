@@ -29,8 +29,15 @@ final class SRTLAClient: @unchecked Sendable {
     }
   }
 
+  private static let packetLogCapacity = 256
+
   private var links = [Link(token: 0, type: .wifi), Link(token: 1, type: .cellular)]
-  private var packetLog: [(sequence: UInt32, token: Int32)] = []
+  private var packetLogSeq = [UInt32](repeating: 0, count: 256)
+  private var packetLogToken = [Int32](repeating: 0, count: 256)
+  private var packetLogHead = 0
+  private var packetLogCount = 0
+  private let statsLock = NSLock()
+  private var cachedStatistics: [SRTBondedLinkPerformance] = []
   private var listener: NWListener?
   private var localConnection: NWConnection?
   private var continuation: CheckedContinuation<UInt16, any Swift.Error>?
@@ -73,31 +80,39 @@ final class SRTLAClient: @unchecked Sendable {
   }
 
   func stop() {
-    srtlaQueue.sync { stopInternal() }
+    srtlaQueue.async { self.stopInternal() }
   }
 
   func statistics() -> [SRTBondedLinkPerformance] {
-    srtlaQueue.sync {
-      let now = monotonicMilliseconds()
-      let seconds = max(0.001, Double(now - statsAtMs) / 1_000)
-      statsAtMs = now
-      return links.map { link in
-        defer {
-          link.bytes = 0
-          link.packets = 0
-          link.losses = 0
-        }
-        let total = link.packets + link.losses
-        return SRTBondedLinkPerformance(
-          bitrateKbps: Int(Double(link.bytes * 8) / seconds / 1_000),
-          id: link.token,
-          packetLossPct: total > 0 ? 100 * Double(link.losses) / Double(total) : 0,
-          rttMs: link.rttMs,
-          state: link.registered ? "connected" : "connecting",
-          token: link.token
-        )
+    statsLock.lock()
+    let snapshot = cachedStatistics
+    statsLock.unlock()
+    return snapshot
+  }
+
+  private func refreshStatisticsSnapshot() {
+    let now = monotonicMilliseconds()
+    let seconds = max(0.001, Double(now - statsAtMs) / 1_000)
+    statsAtMs = now
+    let snapshot = links.map { link in
+      defer {
+        link.bytes = 0
+        link.packets = 0
+        link.losses = 0
       }
+      let total = link.packets + link.losses
+      return SRTBondedLinkPerformance(
+        bitrateKbps: Int(Double(link.bytes * 8) / seconds / 1_000),
+        id: link.token,
+        packetLossPct: total > 0 ? 100 * Double(link.losses) / Double(total) : 0,
+        rttMs: link.rttMs,
+        state: link.registered ? "connected" : "connecting",
+        token: link.token
+      )
     }
+    statsLock.lock()
+    cachedStatistics = snapshot
+    statsLock.unlock()
   }
 
   private func start(_ link: Link) {
@@ -237,18 +252,37 @@ final class SRTLAClient: @unchecked Sendable {
   }
 
   private func sendLocal(_ data: Data) {
-    guard let link = links.filter(\.registered).max(by: { score($0) < score($1) }) else { return }
+    var bestLink: Link?
+    var bestScore = Int.min
+    for candidate in links where candidate.registered {
+      let candidateScore = score(candidate)
+      if candidateScore > bestScore {
+        bestScore = candidateScore
+        bestLink = candidate
+      }
+    }
+    guard let link = bestLink else { return }
     link.connection?.send(content: data, completion: .idempotent)
     link.bytes += UInt64(data.count)
     if data.isSRTData {
       let sequence = data.uint32(at: 0) & 0x7fff_ffff
-      packetLog.removeAll { $0.sequence == sequence }
-      packetLog.append((sequence, link.token))
-      link.inFlight.insert(sequence)
-      if packetLog.count > 256 {
-        let expired = packetLog.removeFirst()
-        links.first(where: { $0.token == expired.token })?.inFlight.remove(expired.sequence)
+      if packetLogCount == Self.packetLogCapacity {
+        let expiredSeq = packetLogSeq[packetLogHead]
+        let expiredToken = packetLogToken[packetLogHead]
+        for candidate in links where candidate.token == expiredToken {
+          candidate.inFlight.remove(expiredSeq)
+          break
+        }
+        packetLogSeq[packetLogHead] = sequence
+        packetLogToken[packetLogHead] = link.token
+        packetLogHead = (packetLogHead + 1) & (Self.packetLogCapacity - 1)
+      } else {
+        let idx = (packetLogHead + packetLogCount) & (Self.packetLogCapacity - 1)
+        packetLogSeq[idx] = sequence
+        packetLogToken[idx] = link.token
+        packetLogCount += 1
       }
+      link.inFlight.insert(sequence)
       link.packets += 1
     }
   }
@@ -267,6 +301,7 @@ final class SRTLAClient: @unchecked Sendable {
   }
 
   private func maintainLinks() {
+    refreshStatisticsSnapshot()
     let now = monotonicMilliseconds()
     if !hasGroup {
       if let creator = links.first(where: { $0.token == groupCreatorToken && $0.ready }) {
@@ -302,10 +337,18 @@ final class SRTLAClient: @unchecked Sendable {
   }
 
   private func acknowledge(before sequence: UInt32) {
-    for link in links {
-      link.inFlight = link.inFlight.filter { candidate in
-        candidate < sequence ? sequence - candidate >= 100_000_000
+    for link in links where !link.inFlight.isEmpty {
+      var toRemove: [UInt32] = []
+      for candidate in link.inFlight {
+        let keep = candidate < sequence
+          ? sequence - candidate >= 100_000_000
           : candidate - sequence <= 100_000_000
+        if !keep {
+          toRemove.append(candidate)
+        }
+      }
+      for seq in toRemove {
+        link.inFlight.remove(seq)
       }
     }
   }
@@ -366,7 +409,11 @@ final class SRTLAClient: @unchecked Sendable {
     creatingGroup = false
     groupCreatorToken = nil
     hasGroup = false
-    packetLog.removeAll()
+    packetLogHead = 0
+    packetLogCount = 0
+    statsLock.lock()
+    cachedStatistics = []
+    statsLock.unlock()
   }
 }
 

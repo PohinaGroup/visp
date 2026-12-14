@@ -381,11 +381,15 @@ export default function Index() {
 				Boolean(streamAccount.brb?.enabled && directProviders.length > 0)),
 		refreshDirectOutputs,
 	);
+	const refreshDirectStatus = useCallback(
+		() => refreshDirectOutputs({ includeSnapshots: false }),
+		[refreshDirectOutputs],
+	);
 	useFirstLiveTracking(
 		isStreamSession(state) && directProviders.length > 0,
 		publishPathId,
 		directPath,
-		refreshDirectOutputs,
+		refreshDirectStatus,
 	);
 	const contributionMode = directContribution ? "direct" : "full";
 	const videoBitrateCeiling = useMemo(
@@ -444,6 +448,15 @@ export default function Index() {
 		void cameraNode?.setWatermark(watermark).catch(() => undefined);
 	}, [cameraNode, watermark]);
 
+	const watchViewers = useMemo(
+		() =>
+			directProviders.map((provider) => ({
+				provider,
+				count: viewerCounts[provider],
+			})),
+		[directProviders, viewerCounts],
+	);
+
 	useWatchSnapshotSync({
 		audioTier,
 		configuration,
@@ -454,10 +467,7 @@ export default function Index() {
 		reconnectAttempt,
 		state,
 		statuses: liveChat.statuses,
-		viewers: directProviders.map((provider) => ({
-			provider,
-			count: viewerCounts[provider],
-		})),
+		viewers: watchViewers,
 	});
 
 	const prepare = useCallback(async () => {

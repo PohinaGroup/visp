@@ -242,43 +242,56 @@ private struct HealthView: View {
   let snapshot: WatchSnapshot?
   let isReachable: Bool
 
+  private func isTicking(_ stream: WatchStreamSnapshot) -> Bool {
+    ["live", "reconnecting", "stopping"].contains(stream.state) && stream.liveStartedAt != nil
+  }
+
   var body: some View {
     if !isReachable {
       PhoneUnavailableView()
     } else if let stream = snapshot?.stream {
-      TimelineView(.periodic(from: .now, by: 1)) { timeline in
-        VStack(spacing: 5) {
-          Image(systemName: statePresentation(stream.state).icon)
-            .font(.title2)
-            .foregroundStyle(statePresentation(stream.state).color)
-          Text(statePresentation(stream.state).label)
-            .font(.headline)
-          if let elapsed = elapsed(stream, at: timeline.date) {
-            Text(elapsed)
-              .font(.system(.title3, design: .monospaced, weight: .semibold))
-          }
-          if let viewers = snapshot?.viewers, !viewers.isEmpty {
-            viewerCounts(viewers)
-          }
-          audioMeter(stream.audioTier)
-          if let width = stream.width, let height = stream.height, let fps = stream.fps {
-            Text("\(width)×\(height) · \(fps) fps")
-              .font(.caption2)
-              .foregroundStyle(.secondary)
-          }
-          if let detail = stream.message ?? stream.reconnectAttempt.map({ "Attempt \($0) of 3" }) {
-            Text(detail)
-              .font(.caption2)
-              .foregroundStyle(stream.state == "error" ? .red : .secondary)
-              .lineLimit(2)
-              .multilineTextAlignment(.center)
-          }
+      if isTicking(stream) {
+        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+          healthContent(stream, now: timeline.date)
         }
-        .accessibilityElement(children: .combine)
+      } else {
+        healthContent(stream, now: nil)
       }
     } else {
       ProgressView("Syncing")
     }
+  }
+
+  @ViewBuilder
+  private func healthContent(_ stream: WatchStreamSnapshot, now: Date?) -> some View {
+    VStack(spacing: 5) {
+      Image(systemName: statePresentation(stream.state).icon)
+        .font(.title2)
+        .foregroundStyle(statePresentation(stream.state).color)
+      Text(statePresentation(stream.state).label)
+        .font(.headline)
+      if let now, let elapsed = elapsed(stream, at: now) {
+        Text(elapsed)
+          .font(.system(.title3, design: .monospaced, weight: .semibold))
+      }
+      if let viewers = snapshot?.viewers, !viewers.isEmpty {
+        viewerCounts(viewers)
+      }
+      audioMeter(stream.audioTier)
+      if let width = stream.width, let height = stream.height, let fps = stream.fps {
+        Text("\(width)×\(height) · \(fps) fps")
+          .font(.caption2)
+          .foregroundStyle(.secondary)
+      }
+      if let detail = stream.message ?? stream.reconnectAttempt.map({ "Attempt \($0) of 3" }) {
+        Text(detail)
+          .font(.caption2)
+          .foregroundStyle(stream.state == "error" ? .red : .secondary)
+          .lineLimit(2)
+          .multilineTextAlignment(.center)
+      }
+    }
+    .accessibilityElement(children: .combine)
   }
 
   private func audioMeter(_ tier: Int) -> some View {

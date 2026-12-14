@@ -199,11 +199,22 @@ final class LiveCaptionsController: @unchecked Sendable {
     }
   }
 
+  private static let speechFormat = AVAudioFormat(
+    commonFormat: .pcmFormatInt16,
+    sampleRate: 16_000,
+    channels: 1,
+    interleaved: true
+  )
+
   private func sendScribeChunk(_ buffer: AVAudioPCMBuffer) {
     guard let pcm = convertDown(buffer) else { return }
+    let bytesPerChunk = chunkSamples * MemoryLayout<Int16>.size
+    let maxBufferedBytes = bytesPerChunk * 3
     lock.lock()
     pcmAccum.append(pcm)
-    let bytesPerChunk = chunkSamples * MemoryLayout<Int16>.size
+    if pcmAccum.count > maxBufferedBytes {
+      pcmAccum.removeFirst(pcmAccum.count - maxBufferedBytes)
+    }
     let ready = pcmAccum.count >= bytesPerChunk
     let payload = ready ? Data(pcmAccum.prefix(bytesPerChunk)) : nil
     if ready {
@@ -227,26 +238,20 @@ final class LiveCaptionsController: @unchecked Sendable {
     socket.send(.string(text)) { _ in }
   }
 
-  private func speechTargetFormat() -> AVAudioFormat? {
-    AVAudioFormat(
-      commonFormat: .pcmFormatInt16,
-      sampleRate: sampleRate,
-      channels: 1,
-      interleaved: true
-    )
-  }
-
   /// Mixer PCM is capture-rate int16/float; speech wants 16 kHz mono int16.
   private func convertToSpeechBuffer(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-    guard let targetFormat = speechTargetFormat() else { return nil }
+    guard let targetFormat = Self.speechFormat else { return nil }
     if buffer.format == targetFormat {
       return buffer
     }
+    lock.lock()
     if downFormat != buffer.format {
       downFormat = buffer.format
       downConverter = AVAudioConverter(from: buffer.format, to: targetFormat)
     }
-    guard let downConverter else { return nil }
+    let converter = downConverter
+    lock.unlock()
+    guard let converter else { return nil }
     let ratio = buffer.format.sampleRate / sampleRate
     let frameCapacity = AVAudioFrameCount(max(1, Double(buffer.frameLength) / ratio))
     guard let converted = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: frameCapacity) else {
@@ -254,7 +259,7 @@ final class LiveCaptionsController: @unchecked Sendable {
     }
     var error: NSError?
     var consumed = false
-    downConverter.convert(to: converted, error: &error) { _, outStatus in
+    converter.convert(to: converted, error: &error) { _, outStatus in
       if consumed {
         outStatus.pointee = .noDataNow
         return nil

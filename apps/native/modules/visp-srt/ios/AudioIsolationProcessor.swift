@@ -11,11 +11,25 @@ enum AudioIsolationMode: String {
 private let isolationSampleRate: Double = 16_000
 private let isolationChunkSamples = 8192
 private let isolationChunkBytes = isolationChunkSamples * MemoryLayout<Int16>.size
+private let isolationMaxBufferedBytes = isolationChunkBytes * 3
 private let micTrack: UInt8 = 0
 private let isolationTrack: UInt8 = 1
 
 /// Hosted ElevenLabs isolation: mutes the raw mic track and injects cleaned PCM.
 final class AudioIsolationProcessor: @unchecked Sendable {
+  private static let target16kFormat = AVAudioFormat(
+    commonFormat: .pcmFormatInt16,
+    sampleRate: isolationSampleRate,
+    channels: 1,
+    interleaved: true
+  )
+  private static let output48kFormat = AVAudioFormat(
+    commonFormat: .pcmFormatInt16,
+    sampleRate: 48_000,
+    channels: 1,
+    interleaved: true
+  )
+
   private let lock = NSLock()
   private var enabled = false
   private var endpoint: URL?
@@ -77,11 +91,16 @@ final class AudioIsolationProcessor: @unchecked Sendable {
       pendingWhen = when
     }
     pcmAccum.append(chunk)
+    if pcmAccum.count > isolationMaxBufferedBytes {
+      let overflow = pcmAccum.count - isolationMaxBufferedBytes
+      pcmAccum.removeFirst(overflow)
+      pendingWhen = when
+    }
     let shouldSend = pcmAccum.count >= isolationChunkBytes && !inFlight
     if shouldSend {
       inFlight = true
     }
-    let payload = shouldSend ? pcmAccum.prefix(isolationChunkBytes) : nil
+    let payload = shouldSend ? Data(pcmAccum.prefix(isolationChunkBytes)) : nil
     if shouldSend {
       pcmAccum.removeFirst(isolationChunkBytes)
     }
@@ -89,7 +108,7 @@ final class AudioIsolationProcessor: @unchecked Sendable {
     lock.unlock()
 
     guard let payload else { return }
-    let body = Data(payload)
+    let body = payload
     Task {
       defer {
         self.lock.lock()
@@ -111,19 +130,16 @@ final class AudioIsolationProcessor: @unchecked Sendable {
   }
 
   private func convertDown(_ buffer: AVAudioPCMBuffer) -> Data? {
-    let targetFormat = AVAudioFormat(
-      commonFormat: .pcmFormatInt16,
-      sampleRate: isolationSampleRate,
-      channels: 1,
-      interleaved: true
-    )
-    guard let targetFormat else { return nil }
+    guard let targetFormat = Self.target16kFormat else { return nil }
 
+    lock.lock()
     if downFormat != buffer.format {
       downFormat = buffer.format
       downConverter = AVAudioConverter(from: buffer.format, to: targetFormat)
     }
-    guard let downConverter else { return nil }
+    let converter = downConverter
+    lock.unlock()
+    guard let converter else { return nil }
 
     let ratio = buffer.format.sampleRate / isolationSampleRate
     let frameCapacity = AVAudioFrameCount(max(1, Double(buffer.frameLength) / ratio))
@@ -132,11 +148,17 @@ final class AudioIsolationProcessor: @unchecked Sendable {
     }
 
     var error: NSError?
+    var consumed = false
     let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
+      if consumed {
+        outStatus.pointee = .noDataNow
+        return nil
+      }
+      consumed = true
       outStatus.pointee = .haveData
       return buffer
     }
-    downConverter.convert(to: converted, error: &error, withInputFrom: inputBlock)
+    converter.convert(to: converted, error: &error, withInputFrom: inputBlock)
     guard error == nil, converted.frameLength > 0, let channel = converted.int16ChannelData?[0] else {
       return nil
     }
@@ -145,12 +167,10 @@ final class AudioIsolationProcessor: @unchecked Sendable {
   }
 
   private func convertUp(_ data: Data, when: AVAudioTime) -> AVAudioPCMBuffer? {
-    guard let sourceFormat = AVAudioFormat(
-      commonFormat: .pcmFormatInt16,
-      sampleRate: isolationSampleRate,
-      channels: 1,
-      interleaved: true
-    ) else {
+    guard
+      let sourceFormat = Self.target16kFormat,
+      let outputFormat = Self.output48kFormat
+    else {
       return nil
     }
     let sampleCount = data.count / MemoryLayout<Int16>.size
@@ -166,19 +186,16 @@ final class AudioIsolationProcessor: @unchecked Sendable {
       memcpy(dest, base, data.count)
     }
 
+    lock.lock()
     if upFormat == nil {
-      upFormat = AVAudioFormat(
-        commonFormat: .pcmFormatInt16,
-        sampleRate: 48_000,
-        channels: 1,
-        interleaved: true
-      )
+      upFormat = outputFormat
     }
-    guard let outputFormat = upFormat else { return nil }
     if upConverter == nil || upConverter?.outputFormat != outputFormat {
       upConverter = AVAudioConverter(from: sourceFormat, to: outputFormat)
     }
-    guard let upConverter else { return nil }
+    let converter = upConverter
+    lock.unlock()
+    guard let converter else { return nil }
 
     let ratio = outputFormat.sampleRate / isolationSampleRate
     let frameCapacity = AVAudioFrameCount(max(1, Double(sampleCount) * ratio))
@@ -187,11 +204,17 @@ final class AudioIsolationProcessor: @unchecked Sendable {
     }
 
     var error: NSError?
+    var consumed = false
     let inputBlock: AVAudioConverterInputBlock = { _, outStatus in
+      if consumed {
+        outStatus.pointee = .noDataNow
+        return nil
+      }
+      consumed = true
       outStatus.pointee = .haveData
       return sourceBuffer
     }
-    upConverter.convert(to: converted, error: &error, withInputFrom: inputBlock)
+    converter.convert(to: converted, error: &error, withInputFrom: inputBlock)
     guard error == nil, converted.frameLength > 0 else { return nil }
     return converted
   }

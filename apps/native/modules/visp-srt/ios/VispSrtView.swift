@@ -107,8 +107,12 @@ private final class PreviewFrameTap: MediaMixerOutput, @unchecked Sendable {
 
   private static let context = CIContext(options: [.useSoftwareRenderer: false])
   private static let targetWidth = 160.0
+  private static let colorSpace = CGColorSpaceCreateDeviceRGB()
 
   private let onFrame: @Sendable (Data) -> Void
+  private let encodeQueue = DispatchQueue(label: "visp.watch.preview", qos: .utility)
+  private let encodeLock = NSLock()
+  private var isEncoding = false
   private var lastSent: ContinuousClock.Instant?
 
   init(onFrame: @escaping @Sendable (Data) -> Void) {
@@ -116,9 +120,13 @@ private final class PreviewFrameTap: MediaMixerOutput, @unchecked Sendable {
   }
 
   func mixer(_ mixer: MediaMixer, didOutput sampleBuffer: CMSampleBuffer) {
+    let now = ContinuousClock.now
+    if let lastSent, lastSent.duration(to: now) < .seconds(1) {
+      return
+    }
     guard
       PreviewFramePolicy.shouldSendFrame(
-        now: ContinuousClock.now,
+        now: now,
         lastSent: lastSent,
         reachable: WatchBridge.shared.isWatchReachable,
         inFlight: WatchBridge.shared.isFrameInFlight
@@ -127,20 +135,37 @@ private final class PreviewFrameTap: MediaMixerOutput, @unchecked Sendable {
     else {
       return
     }
-    let image = CIImage(cvPixelBuffer: pixelBuffer)
-    let scale = min(1, Self.targetWidth / image.extent.width)
-    let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
-    guard
-      let jpeg = Self.context.jpegRepresentation(
-        of: scaled,
-        colorSpace: CGColorSpaceCreateDeviceRGB(),
-        options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.4]
-      )
-    else {
+    encodeLock.lock()
+    if isEncoding {
+      encodeLock.unlock()
       return
     }
-    lastSent = ContinuousClock.now
-    onFrame(jpeg)
+    isEncoding = true
+    encodeLock.unlock()
+    lastSent = now
+
+    let retainedBuffer = pixelBuffer
+    let onFrame = self.onFrame
+    encodeQueue.async { [weak self] in
+      defer {
+        self?.encodeLock.lock()
+        self?.isEncoding = false
+        self?.encodeLock.unlock()
+      }
+      let image = CIImage(cvPixelBuffer: retainedBuffer)
+      let scale = min(1, Self.targetWidth / image.extent.width)
+      let scaled = image.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+      guard
+        let jpeg = Self.context.jpegRepresentation(
+          of: scaled,
+          colorSpace: Self.colorSpace,
+          options: [kCGImageDestinationLossyCompressionQuality as CIImageRepresentationOption: 0.4]
+        )
+      else {
+        return
+      }
+      onFrame(jpeg)
+    }
   }
 
   func selectTrack(_ id: UInt8?, mediaType: CMFormatDescription.MediaType) async {}
@@ -183,6 +208,9 @@ final class VispSrtView: ExpoView {
   private var captionsBitmap: CGImage?
   @ScreenActor private var captionsScreenObject: ImageScreenObject?
   private var watermarkVisible = false
+  private var lastWatermarkState: (visible: Bool, dodgeChat: Bool)?
+  private var videoMixerOffscreen: Bool?
+  private var liveCaptionsActive = false
   @ScreenActor private var watermarkScreenObject: ImageScreenObject?
   private static let watermarkBitmap = renderWatermarkOverlay()?.cgImage
   private static let chatImageCache = NSCache<NSURL, UIImage>()
@@ -304,7 +332,8 @@ final class VispSrtView: ExpoView {
       try audioSession.setPreferredInput(audioInput)
 
       let mixer = MediaMixer(multiTrackAudioMixingEnabled: true)
-      await mixer.setVideoMixerSettings(.init(mode: .offscreen))
+      videoMixerOffscreen = nil
+      lastWatermarkState = nil
       await mixer.setSessionPreset(.inputPriority)
       nonisolated(unsafe) var backgroundCameraAccessEnabled = false
       nonisolated(unsafe) var captureSession: AVCaptureSession?
@@ -337,11 +366,12 @@ final class VispSrtView: ExpoView {
       })
       await mixer.startRunning()
       self.mixer = mixer
-      startAudioIsolationInputLoop(for: mixer)
+      syncAudioInputLoop()
       preview.resetPreviewTiming()
       await applyChatBitmap()
       await applyCaptionsBitmap()
       await applyWatermark()
+      await syncVideoMixerPipeline()
       if backgroundStopErrorPending {
         backgroundStopErrorPending = false
         emit(
@@ -385,6 +415,7 @@ final class VispSrtView: ExpoView {
       endpoint: endpoint,
       authCookie: better ? authCookie : nil
     )
+    syncAudioInputLoop()
   }
 
   private func configureAudioSession(_ audioSession: AVAudioSession) throws {
@@ -424,9 +455,18 @@ final class VispSrtView: ExpoView {
     }
   }
 
-  private func startAudioIsolationInputLoop(for mixer: MediaMixer) {
-    audioInputTask?.cancel()
-    audioInputTask = Task {
+  private func syncAudioInputLoop() {
+    guard let mixer, audioIsolationMode == .better || liveCaptionsActive else {
+      audioInputTask?.cancel()
+      audioInputTask = nil
+      return
+    }
+    if audioInputTask != nil {
+      return
+    }
+    let audioIsolation = self.audioIsolation
+    let liveCaptions = self.liveCaptions
+    audioInputTask = Task.detached(priority: .userInitiated) {
       for await (track, buffer, when) in await mixer.audioInputStream {
         if Task.isCancelled {
           return
@@ -438,6 +478,7 @@ final class VispSrtView: ExpoView {
   }
 
   private func stopAudioIsolationInputLoop() {
+    liveCaptionsActive = false
     audioInputTask?.cancel()
     audioInputTask = nil
     applyNativeVoiceProcessing(enabled: false)
@@ -453,11 +494,47 @@ final class VispSrtView: ExpoView {
   }
 
   func startLiveCaptions(language: String, better: Bool, wsUrl: String?) async -> Bool {
-    await liveCaptions.start(language: language, better: better, wsUrl: wsUrl)
+    let started = await liveCaptions.start(language: language, better: better, wsUrl: wsUrl)
+    liveCaptionsActive = started
+    syncAudioInputLoop()
+    return started
   }
 
   func stopLiveCaptions() async {
+    liveCaptionsActive = false
+    syncAudioInputLoop()
     await liveCaptions.stop()
+  }
+
+  private func activeScreenSize() -> CGSize {
+    let config = configuration
+    let width = config?.width ?? 1920
+    let height = config?.height ?? 1080
+    let orientation = lockedOrientation ?? lastAppliedOrientation ?? currentOrientation()
+    let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
+    return landscape
+      ? CGSize(width: width, height: height)
+      : CGSize(width: height, height: width)
+  }
+
+  private func syncVideoMixerPipeline() async {
+    guard let mixer else { return }
+    let hasOverlays =
+      chatBitmap != nil || captionsBitmap != nil || (watermarkVisible && Self.watermarkBitmap != nil)
+    let targetSize = activeScreenSize()
+    let screen = await mixer.screen
+    await Task { @ScreenActor in
+      if !screen.isGPURendererEnabled {
+        screen.isGPURendererEnabled = true
+      }
+      if screen.size != targetSize {
+        screen.size = targetSize
+      }
+    }.value
+    if videoMixerOffscreen != hasOverlays {
+      videoMixerOffscreen = hasOverlays
+      await mixer.setVideoMixerSettings(.init(mode: hasOverlays ? .offscreen : .passthrough))
+    }
   }
 
   func capabilities() throws -> [String: Any] {
@@ -522,7 +599,13 @@ final class VispSrtView: ExpoView {
       return
     }
     chatCorner = validChatCorner(corner) ? corner : "bottom-left"
-    chatBitmap = renderChatOverlay(messages: visibleMessages, images: images)?.cgImage
+    let rendered = await Task.detached(priority: .userInitiated) {
+      Self.renderChatOverlay(messages: visibleMessages, images: images)?.cgImage
+    }.value
+    guard generation == chatGeneration else {
+      return
+    }
+    chatBitmap = rendered
     await applyChatBitmap()
   }
 
@@ -534,7 +617,13 @@ final class VispSrtView: ExpoView {
 
   func updateCaptionsOverlay(_ text: String) async {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    captionsBitmap = trimmed.isEmpty ? nil : renderCaptionsOverlay(trimmed)?.cgImage
+    if trimmed.isEmpty {
+      captionsBitmap = nil
+    } else {
+      captionsBitmap = await Task.detached(priority: .userInitiated) {
+        Self.renderCaptionsOverlay(trimmed)?.cgImage
+      }.value
+    }
     await applyCaptionsBitmap()
   }
 
@@ -572,7 +661,7 @@ final class VispSrtView: ExpoView {
     }
   }
 
-  private func renderCaptionsOverlay(_ text: String) -> UIImage? {
+  nonisolated private static func renderCaptionsOverlay(_ text: String) -> UIImage? {
     let maxWidth: CGFloat = 960
     let horizontalPadding: CGFloat = 28
     let verticalPadding: CGFloat = 16
@@ -643,7 +732,7 @@ final class VispSrtView: ExpoView {
     }
   }
 
-  private func renderChatOverlay(
+  nonisolated private static func renderChatOverlay(
     messages: [[String: Any]],
     images: [String: UIImage]
   ) -> UIImage? {
@@ -760,7 +849,7 @@ final class VispSrtView: ExpoView {
     }
   }
 
-  private func drawChatChip(
+  nonisolated private static func drawChatChip(
     _ label: String,
     background: UIColor,
     foreground: UIColor,
@@ -780,7 +869,7 @@ final class VispSrtView: ExpoView {
     )
   }
 
-  private func chatBadgeColor(_ type: String?) -> UIColor {
+  nonisolated private static func chatBadgeColor(_ type: String?) -> UIColor {
     let hex: String
     switch type {
     case "broadcaster": hex = "#E91916"
@@ -817,6 +906,7 @@ final class VispSrtView: ExpoView {
       object.verticalAlignment = .bottom
       object.invalidateLayout()
     }.value
+    await syncVideoMixerPipeline()
   }
 
   private func applyChatBitmap() async {
@@ -846,6 +936,7 @@ final class VispSrtView: ExpoView {
       object.invalidateLayout()
     }.value
     await applyWatermark()
+    await syncVideoMixerPipeline()
   }
 
   private func applyWatermark() async {
@@ -856,6 +947,10 @@ final class VispSrtView: ExpoView {
     let visible = watermarkVisible && bitmap != nil
     // Chat defaults to a bottom corner; when it sits top-right the mark steps aside.
     let dodgeChat = chatBitmap != nil && chatCorner == "top-right"
+    if let last = lastWatermarkState, last.visible == visible, last.dodgeChat == dodgeChat {
+      return
+    }
+    lastWatermarkState = (visible: visible, dodgeChat: dodgeChat)
     let screen = await mixer.screen
     await Task { @ScreenActor [weak self] in
       guard let self else { return }
@@ -875,6 +970,7 @@ final class VispSrtView: ExpoView {
       object.verticalAlignment = .top
       object.invalidateLayout()
     }.value
+    await syncVideoMixerPipeline()
   }
 
   private func validChatCorner(_ value: String) -> Bool {
@@ -934,6 +1030,7 @@ final class VispSrtView: ExpoView {
         videoBitrateCeiling = nextVideoBitrateCeiling
         targetVideoBitrate = nextVideoBitrateCeiling
         self.bondingMode = nextBondingMode
+        await syncVideoMixerPipeline()
         return
       } catch {
         selectedZoom = previousZoom
@@ -1167,6 +1264,7 @@ final class VispSrtView: ExpoView {
     if let mixer, let lockedOrientation {
       lastAppliedOrientation = lockedOrientation
       await mixer.setVideoOrientation(lockedOrientation)
+      await syncVideoMixerPipeline()
     }
     if backgroundCameraAccessEnabled, let mixer {
       _ = await pictureInPicture.activate(sourceView: preview, mixer: mixer)
@@ -1203,6 +1301,7 @@ final class VispSrtView: ExpoView {
       let orientation = currentOrientation()
       lastAppliedOrientation = orientation
       await mixer.setVideoOrientation(orientation)
+      await syncVideoMixerPipeline()
     }
     emit(.idle)
   }
@@ -1672,6 +1771,7 @@ final class VispSrtView: ExpoView {
         return
       }
       await mixer.setVideoOrientation(orientation)
+      await self.syncVideoMixerPipeline()
     }
   }
 

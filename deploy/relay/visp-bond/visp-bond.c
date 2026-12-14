@@ -43,12 +43,15 @@ static SRTSOCKET connect_mediamtx(const char *stream_id) {
   int live = SRTT_LIVE;
   int message_api = 1;
   int payload = PAYLOAD_SIZE;
+  int loopback_latency = 20;
   if (srt_setsockflag(socket, SRTO_TRANSTYPE, &live, sizeof(live)) ==
           SRT_ERROR ||
       srt_setsockflag(socket, SRTO_MESSAGEAPI, &message_api,
                       sizeof(message_api)) == SRT_ERROR ||
       srt_setsockflag(socket, SRTO_PAYLOADSIZE, &payload, sizeof(payload)) ==
           SRT_ERROR ||
+      srt_setsockflag(socket, SRTO_LATENCY, &loopback_latency,
+                      sizeof(loopback_latency)) == SRT_ERROR ||
       srt_setsockflag(socket, SRTO_STREAMID, stream_id,
                       (int)strlen(stream_id)) == SRT_ERROR) {
     srt_close(socket);
@@ -158,20 +161,23 @@ static void *serve_session(void *opaque) {
 
   char buffer[PAYLOAD_SIZE];
   time_t next_log = time(NULL) + 10;
+  unsigned int packet_count = 0;
   for (;;) {
     const int size = srt_recvmsg(group, buffer, sizeof(buffer));
     if (size <= 0 || srt_sendmsg(output, buffer, size, -1, 0) == SRT_ERROR) {
       break;
     }
-    if ((int)group_links(group) > max_links) {
-      fprintf(stderr, "client=%s group=%d error=too-many-links\n", client,
-              group);
-      break;
-    }
-    const time_t now = time(NULL);
-    if (now >= next_log) {
-      log_links(group, client);
-      next_log = now + 10;
+    if ((++packet_count & 255u) == 0) {
+      if ((int)group_links(group) > max_links) {
+        fprintf(stderr, "client=%s group=%d error=too-many-links\n", client,
+                group);
+        break;
+      }
+      const time_t now = time(NULL);
+      if (now >= next_log) {
+        log_links(group, client);
+        next_log = now + 10;
+      }
     }
   }
   fprintf(stderr, "client=%s group=%d closed\n", client, group);

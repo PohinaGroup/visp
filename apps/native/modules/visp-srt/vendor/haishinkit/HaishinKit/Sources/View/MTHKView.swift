@@ -11,6 +11,8 @@ public class MTHKView: MTKView {
     public var audioTrackId: UInt8?
     private var displayImage: CIImage?
     private var lastAppliedPtsSeconds = -1.0
+    private nonisolated(unsafe) var isViewAttached = false
+    private nonisolated(unsafe) var isAppInBackground = false
     private lazy var commandQueue: (any MTLCommandQueue)? = {
         return device?.makeCommandQueue()
     }()
@@ -48,14 +50,55 @@ public class MTHKView: MTKView {
     /// Prepares the receiver for service after it has been loaded from an Interface Builder archive, or nib file.
     override public func awakeFromNib() {
         super.awakeFromNib()
+        #if os(iOS) || os(tvOS)
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleDidEnterBackground),
+            name: UIApplication.didEnterBackgroundNotification,
+            object: nil
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleWillEnterForeground),
+            name: UIApplication.willEnterForegroundNotification,
+            object: nil
+        )
+        #endif
         Task { @MainActor in
             framebufferOnly = false
             enableSetNeedsDisplay = true
+            isViewAttached = window != nil
             if let device {
                 context = CIContext(mtlDevice: device, options: [.cacheIntermediates: false, .name: "MTHKView"])
             }
         }
     }
+
+    deinit {
+        #if os(iOS) || os(tvOS)
+        NotificationCenter.default.removeObserver(self)
+        #endif
+    }
+
+    #if os(macOS)
+    override public func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        isViewAttached = window != nil
+    }
+    #else
+    override public func didMoveToWindow() {
+        super.didMoveToWindow()
+        isViewAttached = window != nil
+    }
+
+    @objc private func handleDidEnterBackground() {
+        isAppInBackground = true
+    }
+
+    @objc private func handleWillEnterForeground() {
+        isAppInBackground = false
+    }
+    #endif
 
     /// Redraws the view’s contents.
     override public func draw(_ rect: CGRect) {
@@ -160,8 +203,14 @@ extension MTHKView: MediaMixerOutput {
     }
 
     nonisolated public func mixer(_ mixer: MediaMixer, didOutput sampleBuffer: CMSampleBuffer) {
+        guard isViewAttached, !isAppInBackground else {
+            return
+        }
         let pts = sampleBuffer.presentationTimeStamp.seconds
         Task { @MainActor in
+            guard self.window != nil, !self.isAppInBackground else {
+                return
+            }
             if self.lastAppliedPtsSeconds >= 0 && pts < self.lastAppliedPtsSeconds - 0.001 {
                 // Capture-latency recalculation can jump output PTS backward by
                 // hundreds of ms. Treat large jumps as a rebase, not a reorder.
@@ -189,8 +238,14 @@ extension MTHKView: StreamOutput {
     }
 
     nonisolated public func stream(_ stream: some StreamConvertible, didOutput video: CMSampleBuffer) {
+        guard isViewAttached, !isAppInBackground else {
+            return
+        }
         let pts = video.presentationTimeStamp.seconds
         Task { @MainActor in
+            guard self.window != nil, !self.isAppInBackground else {
+                return
+            }
             if self.lastAppliedPtsSeconds >= 0 && pts < self.lastAppliedPtsSeconds - 0.001 {
                 if self.lastAppliedPtsSeconds - pts <= 0.25 {
                     return

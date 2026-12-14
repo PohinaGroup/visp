@@ -22,9 +22,7 @@ type QueueItem = {
 	outputId: string;
 };
 
-// ponytail: unbounded queue, because nothing may be dropped. Under a real flood
-// the server's per-user limit answers 429 and every item falls back to the
-// device voice, which is fast enough to drain.
+const MAX_SPEECH_QUEUE = 20;
 const queue: QueueItem[] = [];
 const spoken = new Set<string>();
 let draining = false;
@@ -90,6 +88,9 @@ function enqueue(
 	spoken.add(key);
 	if (!text) return;
 	stopped = false;
+	if (queue.length >= MAX_SPEECH_QUEUE) {
+		queue.shift();
+	}
 	queue.push({ text, language, better: betterVoice, outputId });
 	void drain();
 }

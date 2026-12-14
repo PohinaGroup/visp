@@ -1,6 +1,13 @@
 import * as UI from "@expo/ui";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Platform, Pressable, StyleSheet, Text, View } from "react-native";
+import {
+	AppState,
+	Platform,
+	Pressable,
+	StyleSheet,
+	Text,
+	View,
+} from "react-native";
 import VispSrtModule from "../../modules/visp-srt/src/VispSrtModule";
 import { apiClient } from "../lib/backend";
 
@@ -33,21 +40,41 @@ export function ObsControls({
 
 	useEffect(() => {
 		let active = true;
-		let timer: ReturnType<typeof setTimeout>;
+		let appActive = AppState.currentState === "active";
+		let timer: ReturnType<typeof setTimeout> | undefined;
 		const refresh = async () => {
+			if (!active || !appActive) return;
+			let nextInterval = 3_000;
 			try {
 				const next = await apiClient.obs.status.query();
-				if (active) updateStatus(next);
+				if (active) {
+					updateStatus(next);
+					if (!next.configured) nextInterval = 30_000;
+				}
 			} catch {
-				if (active) updateStatus(undefined);
+				if (active) {
+					updateStatus(undefined);
+					nextInterval = 10_000;
+				}
 			} finally {
-				if (active) timer = setTimeout(refresh, 3000);
+				if (active && appActive) {
+					timer = setTimeout(() => void refresh(), nextInterval);
+				}
 			}
 		};
-		void refresh();
+		const subscription = AppState.addEventListener("change", (nextState) => {
+			appActive = nextState === "active";
+			clearTimeout(timer);
+			timer = undefined;
+			if (appActive && active) {
+				void refresh();
+			}
+		});
+		if (appActive) void refresh();
 		return () => {
 			active = false;
 			clearTimeout(timer);
+			subscription.remove();
 		};
 	}, [updateStatus]);
 

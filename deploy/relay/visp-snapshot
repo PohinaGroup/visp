@@ -199,10 +199,16 @@ ingest_live() {
 encode_command() {
 	local destination="$1"
 	local muxer="${output_muxer:-flv}"
+	local -a extra_video=()
 	shift
+	if test "$video_encoder" = libx264; then
+		extra_video=(-tune zerolatency -bf 0 -sc_threshold 0)
+	fi
 	command=(ffmpeg -nostdin -hide_banner -loglevel error \
 		"$@" \
+		-threads "${VIDEO_ENCODE_THREADS:-4}" \
 		-c:v "$video_encoder" -preset veryfast -profile:v main \
+		"${extra_video[@]}" \
 		-pix_fmt yuv420p -r "$video_fps" \
 		-b:v "${video_bitrate_kbps}k" -maxrate "${video_bitrate_kbps}k" \
 		-bufsize "$((video_bitrate_kbps * 2))k" \
@@ -239,7 +245,7 @@ distribution_source() {
 		--data "$(jq -n --arg path "$name" --arg user "$studio_media_user" --arg password "$studio_media_password" \
 			'{path:$path,user:$user,password:$password,protocol:"rtsp",ip:"127.0.0.1",action:"publish",id:"",query:""}')" \
 		"$app_url/api/mediamtx/auth" >/dev/null || return 1
-	input=(-rtsp_transport tcp -timeout 5000000 -i "$source")
+	input=(-rtsp_transport tcp -analyzeduration 500000 -probesize 500000 -timeout 5000000 -i "$source")
 	test "$role" != portrait || input+=(-vf "$filter")
 	output_muxer=rtsp encode_command "$output" "${input[@]}" -rtsp_transport tcp
 	printf -v command_text '%q ' "${command[@]}"
@@ -677,8 +683,8 @@ report_highlight_progress() {
 	local ffmpeg_pid="$1" progress_file="$2" analytics_file="$3"
 	local micros ordinal last=0
 	while kill -0 "$ffmpeg_pid" 2>/dev/null; do
-		micros="$(awk -F= '$1 == "out_time_us" { value=$2 } END { print value }' \
-			"$progress_file" 2>/dev/null)"
+		micros="$(tail -n 30 "$progress_file" 2>/dev/null | \
+			awk -F= '$1 == "out_time_us" { value=$2 } END { print value }')"
 		if test -n "$micros"; then
 			ordinal="$(highlight_ordinal "$analytics_file" "$micros")" || ordinal=""
 			if test -n "$ordinal" && test "$ordinal" -gt "$last"; then
@@ -987,8 +993,10 @@ while true; do
 	# background — raise it here if anyone wants a crisp card, the cost is
 	# snapshot bandwidth on every live stream rather than encode.
 	if timeout 20s ffmpeg -nostdin -hide_banner -loglevel error \
-		-rtsp_transport tcp -i "rtsp://$studio_media_user_url:$studio_media_password@127.0.0.1:$RTSP_PORT/$path" \
-		-vf "scale=640:-2" -frames:v 1 -q:v 5 -y "$snapshot_file" && \
+		-rtsp_transport tcp -analyzeduration 500000 -probesize 500000 \
+		-skip_frame nokey \
+		-i "rtsp://$studio_media_user_url:$studio_media_password@127.0.0.1:$RTSP_PORT/$path" \
+		-an -threads 1 -vf "scale=640:-2" -frames:v 1 -q:v 5 -y "$snapshot_file" && \
 		test -s "$snapshot_file"; then
 		upload_url="$(
 			curl --fail --silent --show-error --max-time 2 --request POST \
