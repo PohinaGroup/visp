@@ -1,6 +1,6 @@
 import { db } from "@VISP/db";
-import { relay } from "@VISP/db/schema/index";
-import { asc, sql } from "drizzle-orm";
+import { relay, relayHealth } from "@VISP/db/schema/index";
+import { asc, eq, sql } from "drizzle-orm";
 import { z } from "zod";
 import { adminProcedure, router } from "../../index";
 import {
@@ -28,14 +28,16 @@ type DailyPeakRow = {
 	day: Date | string;
 	live_paths_max: number | string | null;
 	active_forwarders_max: number | string | null;
+	load1_hourly_max: number | string | null;
+	cpu_count: number | string | null;
 };
 
 const nullableNumber = (value: number | string | null) =>
 	value === null ? null : Number(value);
 
 /**
- * Capacity forecast for every relay: how many weeks until live paths and
- * forwarders reach 80 % / 100 % of the relay's configured capacity at the
+ * Capacity forecast for every relay: how many weeks until live paths,
+ * forwarders and CPU reach 80 % / 100 % of the relay's capacity at the
  * current daily-peak trend.
  *
  * Daily peaks come from raw `relay_health_sample` rows and
@@ -43,8 +45,15 @@ const nullableNumber = (value: number | string | null) =>
  * `admin.relayHistory.history` builds its `day` buckets (the two tables never
  * hold the same sample, so a plain union is exact). The window ends at the
  * start of today (UTC): today's peak may still be ahead, and counting a
- * partial day would bias every slope down. Only the two capacity columns are
- * read, so the 28 days of 30-second samples cost one aggregate per relay-day.
+ * partial day would bias every slope down.
+ *
+ * CPU is measured as 1-minute load against the core count. Its daily peak is
+ * the busiest *hourly mean*, not the busiest 30-second sample: a cron job
+ * pegging every core for a minute is not a capacity problem, an encode that
+ * holds the box at 80 % for an hour is. Raw samples are averaged per hour
+ * first so both tables contribute the same statistic. The core count comes
+ * from the latest health report, falling back to the samples themselves for
+ * a relay that has stopped reporting.
  */
 export const adminRelayForecastRouter = router({
 	forecast: adminProcedure
@@ -59,12 +68,25 @@ export const adminRelayForecastRouter = router({
 			const [peaks, relays] = await Promise.all([
 				db.execute<DailyPeakRow>(sql`
 				with src as (
-					select relay_id, reported_at as t, live_paths, active_forwarders
+					select
+						relay_id,
+						date_trunc('hour', reported_at) as t,
+						max(live_paths) as live_paths,
+						max(active_forwarders) as active_forwarders,
+						avg(load1) as avg_load1,
+						max(cpu_count) as cpu_count
 					from relay_health_sample
 					where reported_at >= ${fromIso}::timestamptz
 						and reported_at < ${toIso}::timestamptz
+					group by relay_id, 2
 					union all
-					select relay_id, hour, max_live_paths, max_active_forwarders
+					select
+						relay_id,
+						hour,
+						max_live_paths,
+						max_active_forwarders,
+						avg_load1,
+						null
 					from relay_health_hourly
 					where hour >= ${fromIso}::timestamptz
 						and hour < ${toIso}::timestamptz
@@ -73,7 +95,9 @@ export const adminRelayForecastRouter = router({
 					relay_id,
 					date_trunc('day', t at time zone 'UTC') at time zone 'UTC' as day,
 					max(live_paths) as live_paths_max,
-					max(active_forwarders) as active_forwarders_max
+					max(active_forwarders) as active_forwarders_max,
+					max(avg_load1) as load1_hourly_max,
+					max(cpu_count) as cpu_count
 				from src
 				group by relay_id, 2
 				order by relay_id, 2
@@ -84,20 +108,27 @@ export const adminRelayForecastRouter = router({
 						name: relay.name,
 						capacityPaths: relay.capacityPaths,
 						maxForwarders: relay.maxForwarders,
+						reportedCpuCount: relayHealth.cpuCount,
 					})
 					.from(relay)
+					.leftJoin(relayHealth, eq(relayHealth.relayId, relay.id))
 					.orderBy(asc(relay.name)),
 			]);
 
 			const byRelay = new Map<
 				number,
-				{ paths: DailyPeak[]; forwarders: DailyPeak[] }
+				{
+					paths: DailyPeak[];
+					forwarders: DailyPeak[];
+					cpu: DailyPeak[];
+					sampledCpuCount: number | null;
+				}
 			>();
 			for (const row of peaks.rows) {
 				const relayId = Number(row.relay_id);
 				let entry = byRelay.get(relayId);
 				if (!entry) {
-					entry = { paths: [], forwarders: [] };
+					entry = { paths: [], forwarders: [], cpu: [], sampledCpuCount: null };
 					byRelay.set(relayId, entry);
 				}
 				const day = new Date(row.day);
@@ -106,6 +137,10 @@ export const adminRelayForecastRouter = router({
 					day,
 					peak: nullableNumber(row.active_forwarders_max),
 				});
+				entry.cpu.push({ day, peak: nullableNumber(row.load1_hourly_max) });
+				// Rows are ordered by day, so the last non-null count wins.
+				entry.sampledCpuCount =
+					nullableNumber(row.cpu_count) ?? entry.sampledCpuCount;
 			}
 
 			return {
@@ -113,10 +148,12 @@ export const adminRelayForecastRouter = router({
 				to: toIso,
 				days,
 				method: RELAY_FORECAST_METHOD,
-				relays: relays.map((row) => {
+				relays: relays.map(({ reportedCpuCount, ...row }) => {
 					const entry = byRelay.get(row.relayId);
+					const cpuCount = reportedCpuCount ?? entry?.sampledCpuCount ?? 0;
 					return {
 						...row,
+						cpuCount,
 						paths: forecastRelayCapacity({
 							peaks: entry?.paths ?? [],
 							capacity: row.capacityPaths,
@@ -126,6 +163,12 @@ export const adminRelayForecastRouter = router({
 						forwarders: forecastRelayCapacity({
 							peaks: entry?.forwarders ?? [],
 							capacity: row.maxForwarders,
+							days,
+							asOf: to,
+						}),
+						cpu: forecastRelayCapacity({
+							peaks: entry?.cpu ?? [],
+							capacity: cpuCount,
 							days,
 							asOf: to,
 						}),

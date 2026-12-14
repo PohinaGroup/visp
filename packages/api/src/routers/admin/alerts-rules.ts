@@ -213,11 +213,13 @@ export function forecastAlerts(input: {
 	name: string;
 	paths: RelayForecast;
 	forwarders: RelayForecast;
+	cpu: RelayForecast;
 }): AdminAlert[] {
 	const alerts: AdminAlert[] = [];
 	for (const [resource, forecast] of [
 		["paths", input.paths],
 		["forwarders", input.forwarders],
+		["cpu", input.cpu],
 	] as const) {
 		const weeks = forecast.weeksTo80Pct;
 		if (weeks === null || weeks >= RELAY_FORECAST_WARNING_WEEKS) continue;
