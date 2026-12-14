@@ -76,6 +76,10 @@ import {
 } from "../lib/configure-video-capture";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
+import {
+	lockCurrentOrientation,
+	restoreGeneralOrientationLock,
+} from "../lib/orientation-lock";
 import { IS_WEB } from "../lib/platform";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
@@ -103,26 +107,6 @@ const afterPaint = () =>
 const isLandscapeOrientation = (orientation: ScreenOrientation.Orientation) =>
 	orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
 	orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
-
-async function lockCurrentOrientation() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT
-			? ScreenOrientation.OrientationLock.LANDSCAPE_LEFT
-			: orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT
-				? ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT
-				: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
-
-async function restoreGeneralOrientationLock() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		isLandscapeOrientation(orientation)
-			? ScreenOrientation.OrientationLock.LANDSCAPE
-			: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
 
 type StopChoice = "cancel" | "card" | "end";
 
@@ -836,7 +820,7 @@ export default function Index() {
 			}
 		} catch (error) {
 			if (restoreOrientationOnFailure) {
-				await restoreGeneralOrientationLock().catch(() => undefined);
+				await restoreGeneralOrientationLock();
 			}
 			showToast(
 				error instanceof Error
