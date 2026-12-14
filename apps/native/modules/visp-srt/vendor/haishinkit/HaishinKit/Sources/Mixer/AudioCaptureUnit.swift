@@ -1,6 +1,6 @@
 import AVFoundation
 
-final class AudioCaptureUnit: CaptureUnit {
+final class AudioCaptureUnit: CaptureUnit, @unchecked Sendable {
     let lockQueue = DispatchQueue(label: "com.haishinkit.HaishinKit.AudioCaptureUnit.lock")
     var mixerSettings: AudioMixerSettings {
         get {
