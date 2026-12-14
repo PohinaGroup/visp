@@ -5,11 +5,12 @@
 - **F2:** Use the window size and reserved regions. The inner display is 951x669 or 669x951, the outer display is 678x466 or 466x678. A fold `division` region is reported only while the hinge is partiallyOpen.
 - **F3:** `lockAsync` never rejects, but on the inner display PORTRAIT_UP resolves without rotating. A resolved lock does not prove a rotation happened, so check the window size afterwards.
 - **F4:** Use the window scene's interface orientation, which always held a real value open and closed. Do not use `UIDevice.orientation`, which disagreed with the interface in most frames.
-- **F5:** A live rear-camera session is not interrupted by fold or unfold (all counters stayed 0). Whether a front-camera session is interrupted on fold was not captured. The direction coordinator is not useful for camera choice: it fired once, its forward list is always empty, and it never lists the front camera.
-- **F6:** Fold and unfold do not detach the camera view and do not trigger the background stop. A live stream stays live across every fold and unfold, so no fold-specific stop or restart logic is needed.
-- **F7:** `ArrangementView` split works. Each pane settles to one rect per pose. When half-open in portrait the split follows the fold, with Primary above it and Secondary below, at unequal sizes. When closed only Primary is shown.
+- **F5, resolution:** back and front each resolve to a device in every captured pose. This does not show which way the Front Camera faces when the phone is open (see F5).
+- **F5, interruption on fold:** unknown for the front camera. A live rear-camera session was not interrupted by two folds and two unfolds in landscape (all counters 0).
+- **F6:** In round 2, with the rear camera, fold and unfold neither detached the camera view nor triggered the background stop, idle or live. A live stream stayed live across two folds and two unfolds in landscape. This is not shown for the front camera or for live folds into portrait.
+- **F7:** `ArrangementView` split works in the three poses captured. Each pane settles to one rect per pose. When closed only Primary is shown. When half-open in portrait, the split sits on the fold division, with Primary above and Secondary below at unequal sizes. That the split follows the fold is inferred from matching coordinates.
 - **F8:** The app already uses the scene lifecycle.
-- **F9:** On the outer display in landscape the live overlay fits with no control covering another control. The top-left status pill sits in the camera cutout region (D3), so that corner needs an inset. Live in portrait was not answered.
+- **F9:** Unresolved. The pocket-controls decision cannot be taken from phase 0. It needs one capture of the live overlay on the outer display in portrait with no debug panel. Whatever the label, system chrome already clips app controls on the outer display (D2, D3).
 
 ## Sources
 
@@ -142,6 +143,17 @@ The count changed with each pose change. In round 1 it rose from #1 (`f03`) to #
 
 ## F5 cameras
 
+**Resolution:** back and front each resolve to a device in every captured pose.
+
+**Facing:** not established.
+
+- The direction coordinator lists three back cameras as backward-facing, and nothing as forward-facing, in every pose.
+- The Front Camera is in neither list.
+- No frame shows which physical side of the open phone the Front Camera is on.
+- Resolving a device is not the same as knowing which way it faces.
+
+**Interruption on fold:** unknown for the front camera. See "Interruptions" below for the weak evidence and the capture that would settle it.
+
 ### Resolved devices
 
 These were the same in every captured pose, in both rounds:
@@ -192,20 +204,41 @@ The Front Camera never appears in either list.
 - Round 1: `intr=0`, `intrEnd=0`, `rtErr=0` in `f07`, `f09` and `f10`; `intr=0` and `intrEnd=0` through `f42`.
 - Round 2, idle: `intr=0 end=0 rtErr=0` closed at 45.1deg (`r2-f32-d1`, `r2-f33-d1`) and after unfolding (`r2-f34-d2`, `r2-f35-d2`).
 
-**Does iOS interrupt a front-camera session on fold?** Not captured.
+**Does iOS interrupt a front-camera session on fold?** Unknown.
 
-- **Round 1:** the front camera was active from `f53` to `f62`, and the stream was live from `f57`. On the outer display the panel cut off above the counter lines, so the counters were never shown during that session.
-- **Round 2:** the front camera was never selected. The header read `cam back` throughout.
+**Weak evidence from round 1:**
+
+- The front camera was active, and the state read `live`, at `f57` and again at `f60` to `f62`.
+- The timeline marks both displays lit at `f58` to `f60`.
+- `f58` and `f59` show only system UI, so nothing about VISP is visible at those two ticks.
+- The JS tick ran without a gap from #2 (`f57`) to #21 (`f62`), so the panel was not remounted.
+- The counters were not on screen in any of these frames, because the panel cut off above them.
+
+A brief interruption that recovered would therefore not show.
+
+**Round 2:** the front camera was never selected; the header read `cam back` throughout.
+
+**Capture that would settle it:**
+
+1. Select the front camera and open the MINI strip, so the header shows `intr`, `end`, `rtErr` and `cam`.
+2. Screenshot both displays with the phone open.
+3. Fold, then screenshot the outer display.
+4. Unfold, then screenshot the inner display.
+5. Repeat steps 2 to 4 while live.
+
+Any non-zero `intr` or `rtErr`, or a state other than `live`, settles it as interrupted.
 
 ## F6 detach and background stop
 
 ### Counters across fold and unfold
 
-In both rounds `didMoveToWindow` fired exactly once, when the view first attached. It never fired again on any fold or unfold, idle or live, and the background stop was never called.
+**Scope of the evidence.** Round 2 is the evidence for fold and unfold, with the rear camera only. Its live folds were into outer landscape. In round 1 the counters were seen only on the inner display, before the phone was first closed at `f11`.
+
+**What round 2 shows.** `didMoveToWindow` fired exactly once, when the view first attached. It did not fire again on any captured fold or unfold, idle or live. The background stop was never called.
 
 | State | Step | win+ | win- | bg calls/acted | Frames |
 |---|---|---|---|---|---|
-| idle | open, before any fold (round 1) | 1 | 0 | 0/0 | `f07` `f09` `f10` |
+| idle | round 1, inner display, fully open and half-open (95.9 to 107deg), before the first close | 1 | 0 | 0/0 | `f07` `f09` `f10` |
 | idle | open, before any fold (round 2) | 1 | 0 | 0/0 | `r2-f01-d2` to `r2-f08-d2` |
 | live | open, just after going live | 1 | 0 | 0/0 | `r2-f09-d2` `r2-f10-d2` |
 | live | folded | 1 | 0 | 0/0 | `r2-f12-d1` `r2-f13-d1` |
@@ -228,7 +261,9 @@ The F6 block in `r2-f34-d2` reads `state js=idle native=idle`, `win+ 1 win- 0`, 
 - **Gaps:** two frames in that span show no readable state. `r2-f11-d2` is a blurred fold animation, and `r2-f15-d1` and `r2-f15-d2` are black. Frames are about 4 s apart, so a shorter state change would not show.
 - **Stopped:** the stream was stopped between `r2-f22-d2` and `r2-f23-d2`, which reads `idle`.
 
-**Round 1, front camera:** the state read `live` with `RELAY CONNECTED` on the outer display in portrait at `f57`, `f60`, `f61` and `f62`. It stayed `live` across `f58` to `f60`, where the timeline marks both displays lit.
+**Round 1, front camera:** the state read `live` with `RELAY CONNECTED` on the outer display in portrait at `f57`, and again at `f60` to `f62`. `f58` and `f59` show only system UI. The timeline marks both displays lit at `f58` to `f60`. The F6 counters are not visible in any of these frames.
+
+**Not shown:** a front-camera session, idle or live, across a fold with the counters visible, and a live fold into outer portrait.
 
 ## F7 pane frame
 
@@ -273,7 +308,7 @@ The in-between rects 455.7x635 and 585x373.7 appeared only between poses.
 
 ### Does the split follow the fold?
 
-Yes, in half-open portrait. The two panes are unequal, and the black band between them lies on the fold `division` region `0,455.5 669x40`, the region measured in `f09` and `f10`:
+In half-open portrait, apparently yes. The PANES view does not show the reserved regions, so this is inferred from matching coordinates. The two panes are unequal, and the black band between them falls where round 1 measured the fold `division` region, `0,455.5 669x40` (`f09`, `f10`):
 
 - **Primary:** starts at the top inset, 82, and is 373.7 tall, so it ends at 455.7.
 - **Secondary:** 421.3 is 951 - 34 - 495.5. It runs from the end of the division, 495.5, to the bottom inset.
@@ -296,15 +331,27 @@ The PANES footer clock stays fixed while it is mounted: 22:20:02 in round 1 and 
 
 ## F8 scene lifecycle
 
-Yes. `ios/VISP/SceneDelegate.swift` subclasses ExpoAppSceneDelegate, so the app uses the scene lifecycle (controller, idle baseline on device, build d874dc9).
+Yes. The app uses the scene lifecycle.
+
+- **Scene delegate:** `ios/VISP/SceneDelegate.swift` subclasses ExpoAppSceneDelegate (controller, idle baseline on device, build d874dc9).
+- **Info.plist:** in `apps/native/ios/VISP/Info.plist`, line 82 holds the `UIApplicationSceneManifest` key. Its configuration sets `UISceneDelegateClassName` to `$(PRODUCT_MODULE_NAME).SceneDelegate` (line 94) and `UIApplicationSupportsMultipleScenes` to `false` (line 85).
+- **Generated file:** the `ios/` folder is regenerated at each build, so these values come from the Expo config, not from hand edits.
 
 ## F9 pocket crowding
 
-### Idle
+**Verdict: Unresolved: live in portrait on the outer display was not captured.**
 
-Idle controls fit on the outer screen in both orientations (controller, idle baseline on device, build d874dc9). The round 1 idle frames agree (`f39` to `f41`, `f51`, `f52`, `f56`, `f63`, `f64`). The only overlaps are the known ones, D2 and D3.
+The pocket-controls decision cannot be taken from phase 0. It needs one capture of the live overlay on the outer display in portrait, with no debug panel and no MINI strip.
 
-### Live, outer display, landscape: not crowded
+Known so far, none of which is a crowding verdict:
+
+- **Clipping by system chrome.** System chrome clips app controls on the outer display in both orientations, idle and live:
+  - D2, portrait: the cutout and status stack cut `Settings` off. It shows as "Sett..." in `f51`, `f57` and `f60`, the last two live.
+  - D3, landscape: the top-left pill and the live notice start under the cutout.
+- **App controls in landscape, live.** No app control covers another app control. This was judged with the MINI strip covering the zoom row, so the zoom row was not checked.
+- **Idle.** Idle controls fit in both orientations apart from D2 and D3 (controller, idle baseline on device, build d874dc9). The round 1 idle frames agree: `f39` to `f41`, `f51`, `f52`, `f56`, `f63` and `f64`.
+
+### Live, outer display, landscape
 
 The live overlay was seen on the outer display, 678x466, with the MINI strip and the rear camera (`r2-f12-d1`, `r2-f13-d1`, `r2-f16-d1` to `r2-f21-d1`). From top to bottom:
 
@@ -320,9 +367,9 @@ No app control covers another app control.
 
 **The cutout.** In these frames, at 2.36 px per point, the `RELAY CONNECTED` pill spans about x 20 to 175 and y 8 to 37. That puts its left end inside the reserved region `0,0 84x103.7`, and the camera cutout shows just below it. The notice's top-left corner, from y 80, also starts inside that region. This is D3 again, now with the live overlay.
 
-**Discounted.** The zoom row is hidden under the MINI strip, which the spike placed there. The overlay leaves little of the preview uncovered, but nothing is clipped.
+**Not judged.** The zoom row is hidden under the MINI strip, which the spike placed there, so whether the zoom row fits was not checked. The overlay leaves little of the preview uncovered.
 
-### Live, outer display, portrait: not answered
+### Live, outer display, portrait: not captured
 
 - **Round 1:** only the top row was visible (`f57`, `f60` to `f62`). `RELAY CONNECTED`, `STAB`, `Info` and `Settings` sit in one row without overlapping each other, and the system status stack covers `Settings` (D2). The rest of the overlay was hidden behind the full debug panel.
 - **Round 2:** the outer display was never in portrait while live. The timeline reports the device landscapeLeft for `r2-f16` to `r2-f21`, and the window stayed 678x466.
