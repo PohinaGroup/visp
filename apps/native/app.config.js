@@ -31,11 +31,7 @@ module.exports = {
 			"xprem-branch": "",
 		},
 	},
-	plugins: [
-		...base.plugins,
-		"expo-updates",
-		["expo-build-properties", { ios: { enableSceneSupport: true } }],
-	],
+	plugins: [...base.plugins, "expo-updates"],
 	...(process.env.VISP_ENV === "staging"
 		? {
 				name: "VISP (TEST)",

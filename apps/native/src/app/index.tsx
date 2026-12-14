@@ -243,7 +243,7 @@ export default function Index() {
 	const userId = session?.user.id;
 	const streamOwner = streamOwnerId(userId);
 	const [appState, setAppState] = useState<AppStateStatus>(
-		AppState.currentState,
+		(AppState.currentState as AppStateStatus | null | undefined) ?? "active",
 	);
 	const [audioTier, setAudioTier] = useState<AudioTier>(0);
 	const [audioMuted, setAudioMuted] = useState(false);
