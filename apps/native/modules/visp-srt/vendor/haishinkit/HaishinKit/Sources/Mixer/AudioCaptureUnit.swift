@@ -31,6 +31,9 @@ final class AudioCaptureUnit: CaptureUnit {
     var input: AsyncStream<(UInt8, AVAudioPCMBuffer, AVAudioTime)> {
         AsyncStream { continuation in
             self.inputContinuation = continuation
+            continuation.onTermination = { [weak self] _ in
+                self?.inputContinuation = nil
+            }
         }
     }
     private(set) var isSuspended = false
@@ -137,8 +140,11 @@ final class AudioCaptureUnit: CaptureUnit {
 extension AudioCaptureUnit: AudioMixerDelegate {
     // MARK: AudioMixerDelegate
     func audioMixer(_ audioMixer: some AudioMixer, track: UInt8, didInput buffer: AVAudioPCMBuffer, when: AVAudioTime) {
+        guard let inputContinuation else {
+            return
+        }
         if let cloned = buffer.clone() {
-            inputContinuation?.yield((track, cloned, when))
+            inputContinuation.yield((track, cloned, when))
         }
     }
 

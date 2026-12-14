@@ -1,5 +1,6 @@
 import type { DirectProvider } from "@VISP/api/direct";
 import { useEffect, useRef } from "react";
+import { AppState } from "react-native";
 import type { DirectPath } from "../components/stream-settings-direct-section";
 import { apiClient } from "./backend";
 import {
@@ -49,15 +50,28 @@ export function useFirstLiveTracking(
 	useEffect(() => {
 		if (!active) return;
 		let disposed = false;
+		let appActive = AppState.currentState === "active";
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const poll = async () => {
+			if (disposed || !appActive) return;
 			await refreshDirectOutputs().catch(() => undefined);
-			if (!disposed) timer = setTimeout(() => void poll(), FIRST_LIVE_POLL_MS);
+			if (!disposed && appActive) {
+				timer = setTimeout(() => void poll(), FIRST_LIVE_POLL_MS);
+			}
 		};
-		void poll();
+		const subscription = AppState.addEventListener("change", (nextState) => {
+			appActive = nextState === "active";
+			clearTimeout(timer);
+			timer = undefined;
+			if (appActive && !disposed) {
+				void poll();
+			}
+		});
+		if (appActive) void poll();
 		return () => {
 			disposed = true;
 			clearTimeout(timer);
+			subscription.remove();
 		};
 	}, [active, refreshDirectOutputs]);
 }

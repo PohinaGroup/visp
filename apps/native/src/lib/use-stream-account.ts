@@ -153,15 +153,34 @@ export function useStreamAccount({
 		setPublishDevices(await apiClient.paths.list.query());
 	}, [userId]);
 
-	const refreshDirectOutputs = useCallback(async () => {
-		if (!userId) return;
-		const [outputs, snapshots] = await Promise.all([
-			apiClient.direct.list.query(),
-			apiClient.obs.snapshots.query(),
-		]);
-		setDirectOutputs(outputs);
-		setDirectSnapshots(snapshots);
-	}, [userId]);
+	const refreshDirectOutputs = useCallback(
+		async (options?: { includeSnapshots?: boolean }) => {
+			if (!userId) return;
+			const includeSnapshots = options?.includeSnapshots ?? true;
+			if (includeSnapshots) {
+				const [outputs, snapshots] = await Promise.all([
+					apiClient.direct.list.query(),
+					apiClient.obs.snapshots.query(),
+				]);
+				setDirectOutputs((current) =>
+					JSON.stringify(current) === JSON.stringify(outputs)
+						? current
+						: outputs,
+				);
+				setDirectSnapshots((current) =>
+					JSON.stringify(current) === JSON.stringify(snapshots)
+						? current
+						: snapshots,
+				);
+				return;
+			}
+			const outputs = await apiClient.direct.list.query();
+			setDirectOutputs((current) =>
+				JSON.stringify(current) === JSON.stringify(outputs) ? current : outputs,
+			);
+		},
+		[userId],
+	);
 
 	const updateBrb = useCallback(
 		async (over: { enabled?: boolean; message?: string }) => {

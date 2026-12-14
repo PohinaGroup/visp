@@ -114,6 +114,23 @@ export const authClient = createAuthClient({
 
 const authStorage = storageAdapter(SecureStore);
 
+// Cache the Better Auth session cookie in memory to avoid native SecureStore
+// IPC on every tRPC batch request. Invalidated on auth state changes.
+let cachedSessionCookie: string | undefined | null = null;
+const invalidateCachedCookie = () => {
+	cachedSessionCookie = null;
+};
+authClient.$store.listen("$sessionSignal", invalidateCachedCookie);
+
+async function getCachedSessionCookie(): Promise<string | undefined> {
+	if (cachedSessionCookie !== null) {
+		return cachedSessionCookie;
+	}
+	const cookie = await readSessionCookie(authClient.getCookie);
+	cachedSessionCookie = cookie;
+	return cookie;
+}
+
 async function consumeAuthCallback(url: string): Promise<void> {
 	const pending = parsePendingAuthCallback(
 		await SecureStore.getItemAsync(PENDING_AUTH_CALLBACK_KEY),
@@ -125,6 +142,7 @@ async function consumeAuthCallback(url: string): Promise<void> {
 
 	const previous = (await authStorage.getItem("visp_cookie")) ?? undefined;
 	await authStorage.setItem("visp_cookie", getSetCookie(cookie, previous));
+	invalidateCachedCookie();
 	authClient.$store.notify("$sessionSignal");
 }
 
@@ -155,7 +173,7 @@ export function serverOrigin(): string {
 }
 
 export function sessionCookie(): Promise<string | undefined> {
-	return readSessionCookie(authClient.getCookie);
+	return getCachedSessionCookie();
 }
 
 export async function authenticatedFetch(
@@ -176,7 +194,7 @@ export const apiClient = createTRPCClient<AppRouter>({
 	links: [
 		httpBatchLink({
 			async headers() {
-				const cookie = await authClient.getCookie();
+				const cookie = await getCachedSessionCookie();
 				return cookie ? { Cookie: cookie } : {};
 			},
 			url: `${serverUrl}/trpc`,

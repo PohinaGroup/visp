@@ -1,4 +1,5 @@
 logLevel: info
+writeQueueSize: 2048
 
 authMethod: http
 # Override in production with MTX_AUTHHTTPADDRESS.

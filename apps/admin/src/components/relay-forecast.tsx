@@ -111,6 +111,12 @@ function signed(value: number) {
 	return value > 0 ? `+${rounded}` : rounded;
 }
 
+/** Paths and forwarders are whole numbers; CPU load is not. */
+function count(value: number | null) {
+	if (value === null) return "—";
+	return Number.isInteger(value) ? String(value) : value.toFixed(2);
+}
+
 function ForecastLine({
 	label,
 	forecast,
@@ -128,7 +134,7 @@ function ForecastLine({
 		);
 	}
 	const parts = [
-		`peak ${forecast.currentPeak ?? "—"} of ${capacity}`,
+		`peak ${count(forecast.currentPeak)} of ${capacity}`,
 		forecast.slopePerWeek === null
 			? `${forecast.points} of 7 days needed`
 			: `${signed(forecast.slopePerWeek)}/week`,
@@ -182,8 +188,8 @@ export function useRelayForecasts(
 }
 
 /**
- * The table cell: one badge for the more urgent of paths and forwarders,
- * with both forecasts in the tooltip.
+ * The table cell: one badge for the most urgent of paths, forwarders and
+ * CPU, with all three forecasts in the tooltip.
  */
 export function RelayCapacityForecast({
 	forecast,
@@ -208,6 +214,10 @@ export function RelayCapacityForecast({
 		{
 			resource: "forwarders",
 			status: capacityStatus(forecast.forwarders, forecast.maxForwarders),
+		},
+		{
+			resource: "cpu",
+			status: capacityStatus(forecast.cpu, forecast.cpuCount),
 		},
 	].filter(
 		(entry): entry is { resource: string; status: CapacityStatus } =>
@@ -248,10 +258,16 @@ export function RelayCapacityForecast({
 					forecast={forecast.forwarders}
 					label="Forwarders"
 				/>
+				<ForecastLine
+					capacity={forecast.cpuCount}
+					forecast={forecast.cpu}
+					label="CPU load ÷ cores"
+				/>
 				<p className="opacity-70">
-					Linear trend of daily peaks over the last {days ?? 28} full days.
-					Ignores weekly seasonality; low confidence below 14 days of data or a
-					weak fit.
+					Linear trend of daily peaks over the last {days ?? 28} full days. CPU
+					uses each day's busiest hourly mean load, so a one-minute spike does
+					not count. Ignores weekly seasonality; low confidence below 14 days of
+					data or a weak fit.
 				</p>
 			</TooltipContent>
 		</Tooltip>

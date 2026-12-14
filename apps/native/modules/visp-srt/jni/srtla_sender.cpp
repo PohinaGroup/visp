@@ -57,6 +57,8 @@ struct Link {
   uint64_t losses = 0;
 };
 
+constexpr size_t kPacketLogCapacity = 256;
+
 struct State {
   std::mutex lifecycle_mutex;
   std::mutex data_mutex;
@@ -67,7 +69,9 @@ struct State {
   bool has_local_peer = false;
   Clock::time_point local_peer_at = Clock::now();
   std::vector<Link> links;
-  std::deque<std::pair<uint32_t, size_t>> packet_log;
+  std::array<std::pair<uint32_t, size_t>, kPacketLogCapacity> packet_log{};
+  size_t packet_log_head = 0;
+  size_t packet_log_count = 0;
   std::thread worker;
   std::array<uint8_t, 256> group{};
   bool creating_group = false;
@@ -187,6 +191,14 @@ bool destination(const std::string &value, sockaddr_storage *address,
 
 void send_control(Link &link, uint16_t type, const uint8_t *payload = nullptr,
                   size_t payload_size = 0) {
+  std::array<uint8_t, 512> stack_packet{};
+  if (2 + payload_size <= stack_packet.size()) {
+    write_u16(stack_packet.data(), kControlBit | type);
+    if (payload_size > 0)
+      std::memcpy(stack_packet.data() + 2, payload, payload_size);
+    send(link.fd, stack_packet.data(), 2 + payload_size, MSG_NOSIGNAL);
+    return;
+  }
   std::vector<uint8_t> packet(2 + payload_size);
   write_u16(packet.data(), kControlBit | type);
   if (payload_size > 0)
@@ -365,17 +377,19 @@ void handle_local(const uint8_t *data, size_t size) {
   link.bytes += size;
   if (is_data(data, size)) {
     const uint32_t sequence = read_u32(data) & 0x7fffffff;
-    state.packet_log.erase(
-        std::remove_if(state.packet_log.begin(), state.packet_log.end(),
-                       [sequence](const auto &entry) { return entry.first == sequence; }),
-        state.packet_log.end());
-    state.packet_log.emplace_back(sequence, static_cast<size_t>(index));
-    link.in_flight.insert(sequence);
-    if (state.packet_log.size() > 256) {
-      const auto expired = state.packet_log.front();
-      state.packet_log.pop_front();
-      state.links[expired.second].in_flight.erase(expired.first);
+    if (state.packet_log_count == kPacketLogCapacity) {
+      const auto expired = state.packet_log[state.packet_log_head];
+      if (expired.second < state.links.size())
+        state.links[expired.second].in_flight.erase(expired.first);
+      state.packet_log[state.packet_log_head] = {sequence, static_cast<size_t>(index)};
+      state.packet_log_head = (state.packet_log_head + 1) & (kPacketLogCapacity - 1);
+    } else {
+      const size_t slot =
+          (state.packet_log_head + state.packet_log_count) & (kPacketLogCapacity - 1);
+      state.packet_log[slot] = {sequence, static_cast<size_t>(index)};
+      ++state.packet_log_count;
     }
+    link.in_flight.insert(sequence);
     ++link.packets;
   }
 }
@@ -417,12 +431,14 @@ void run() {
     if (!state.running)
       break;
     if (ready > 0 && (sockets[0].revents & POLLIN)) {
-      sockaddr_storage peer{};
-      socklen_t length = sizeof(peer);
-      const ssize_t size = recvfrom(state.local, buffer.data(), buffer.size(), 0,
-                                    reinterpret_cast<sockaddr *>(&peer), &length);
-      if (size > 0) {
-        std::lock_guard<std::mutex> lock(state.data_mutex);
+      std::lock_guard<std::mutex> lock(state.data_mutex);
+      for (int drained = 0; drained < 64; ++drained) {
+        sockaddr_storage peer{};
+        socklen_t length = sizeof(peer);
+        const ssize_t size = recvfrom(state.local, buffer.data(), buffer.size(), MSG_DONTWAIT,
+                                      reinterpret_cast<sockaddr *>(&peer), &length);
+        if (size <= 0)
+          break;
         if (accept_local_peer(peer, length, buffer.data(),
                               static_cast<size_t>(size)))
           handle_local(buffer.data(), static_cast<size_t>(size));
@@ -432,9 +448,12 @@ void run() {
       for (size_t index = 0; index < state.links.size(); ++index) {
         if ((sockets[index + 1].revents & POLLIN) == 0)
           continue;
-        const ssize_t size = recv(state.links[index].fd, buffer.data(), buffer.size(), 0);
-        if (size > 0) {
-          std::lock_guard<std::mutex> lock(state.data_mutex);
+        std::lock_guard<std::mutex> lock(state.data_mutex);
+        for (int drained = 0; drained < 64; ++drained) {
+          const ssize_t size =
+              recv(state.links[index].fd, buffer.data(), buffer.size(), MSG_DONTWAIT);
+          if (size <= 0)
+            break;
           handle_remote(index, buffer.data(), static_cast<size_t>(size));
         }
       }
@@ -463,7 +482,8 @@ void stop_locked() {
     state.worker.join();
   std::lock_guard<std::mutex> data_lock(state.data_mutex);
   state.links.clear();
-  state.packet_log.clear();
+  state.packet_log_head = 0;
+  state.packet_log_count = 0;
   state.has_local_peer = false;
   state.creating_group = false;
   state.group_creator = -1;

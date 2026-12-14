@@ -113,6 +113,10 @@ export function publisherReceiveUrl(
 export function studioVideoArgs() {
 	const encoder = process.env.STUDIO_VIDEO_ENCODER ?? "libx264";
 	return [
+		"-threads",
+		process.env.STUDIO_THREADS ?? "4",
+		"-filter_threads",
+		process.env.STUDIO_FILTER_THREADS ?? "2",
 		"-c:v",
 		encoder,
 		"-preset",

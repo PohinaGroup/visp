@@ -231,6 +231,17 @@ integration("admin relay forecast", () => {
 		expect(g?.forwarders.slopePerWeek).toBeCloseTo(49 / 55, 8);
 		expect(g?.forwarders.weeksTo80Pct).toBeCloseTo((8 - 2) / (49 / 55), 8);
 
+		// CPU: every sample and rollup sits at load 0.5 on 4 cores. No
+		// relay_health row exists for test relays, so the core count comes
+		// from the samples.
+		expect(g?.cpuCount).toBe(4);
+		expect(g?.cpu).toMatchObject({
+			points: 21,
+			slopePerWeek: 0,
+			currentPeak: 0.5,
+			weeksTo80Pct: null,
+		});
+
 		const f = byId.get(flat);
 		expect(f?.paths).toMatchObject({
 			points: 14,

@@ -145,7 +145,11 @@ export function useLiveChat(
 					reconnectTimer = setTimeout(() => void connect(), delay);
 				};
 			} catch {
-				if (!disposed) reconnectTimer = setTimeout(() => void connect(), 5_000);
+				if (!disposed) {
+					const delay = Math.min(30_000, 1_000 * 2 ** Math.min(retry, 5));
+					retry += 1;
+					reconnectTimer = setTimeout(() => void connect(), delay);
+				}
 			}
 		};
 
