@@ -142,17 +142,25 @@ test("forecast: under 4 weeks to 80 % warns", () => {
 		points: 28,
 		method: "linear_daily_peak",
 	});
-	const alerts = (paths: number | null, forwarders: number | null) =>
+	const alerts = (
+		paths: number | null,
+		forwarders: number | null,
+		cpu: number | null = null,
+	) =>
 		forecastAlerts({
 			relayId: 7,
 			name: "eu-7",
 			paths: forecast(paths),
 			forwarders: forecast(forwarders),
+			cpu: forecast(cpu),
 		});
 	expect(alerts(4, null)).toEqual([]);
 	expect(alerts(3.99, 1).map(({ id, severity }) => [id, severity])).toEqual([
 		["relay_forecast:7:paths", "warning"],
 		["relay_forecast:7:forwarders", "warning"],
+	]);
+	expect(alerts(null, null, 2).map(({ id }) => id)).toEqual([
+		"relay_forecast:7:cpu",
 	]);
 });
 

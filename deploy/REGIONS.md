@@ -182,7 +182,7 @@ IP. On the app host, set `RELAY_PUBLIC_IPS` in `/etc/visp/caddy.env` to the
 space-separated list of **all** relays, for example with three hosts:
 
 ```dotenv
-RELAY_PUBLIC_IPS=<FINLAND_PUBLIC_IP> <US_EAST_PUBLIC_IP> <ASIA_PUBLIC_IP>
+RELAY_PUBLIC_IPS="<FINLAND_PUBLIC_IP> <US_EAST_PUBLIC_IP> <ASIA_PUBLIC_IP>"
 ```
 
 If relay callbacks use IPv6, include those outbound addresses too. Restart
