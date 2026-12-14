@@ -13,6 +13,7 @@ import {
 	useWindowDimensions,
 	View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
 	AudioInputCapability,
 	AudioLevelEvent,
@@ -216,6 +217,7 @@ function confirmHandover(message: string) {
 export default function Index() {
 	const window = useWindowDimensions();
 	const { hinged } = useHingeDevice();
+	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
 	const attachCamera = useCallback((node: VispSrtViewRef | null) => {
@@ -1256,7 +1258,10 @@ export default function Index() {
 	const streaming = isStreamSession(state);
 	return (
 		<View style={styles.container}>
-			<StatusBar style="light" />
+			<StatusBar
+				style="light"
+				verticalBarBehaviorIOS={hinged ? "disabled" : undefined}
+			/>
 			<VispSrtView
 				hinged={hinged}
 				onAudioLevel={onAudioLevel}
@@ -1297,6 +1302,7 @@ export default function Index() {
 				errorCode={errorCode}
 				exposureBias={exposureBias}
 				focusExposureLocked={focusExposureLocked}
+				hinged={hinged}
 				imageStabilizationActive={imageStabilizationEnabled}
 				linkStats={linkStats}
 				linkStatsFresh={linkStatsFresh}
@@ -1331,10 +1337,12 @@ export default function Index() {
 			<DirectViewerOverlay
 				active={viewerActive}
 				counts={viewerCounts}
+				hinged={hinged}
 				providers={directProviders}
 			/>
 			<BrbHoldBanner
 				busy={preflighting}
+				hinged={hinged}
 				providers={streaming ? [] : holdingProviders}
 				onEnd={() => {
 					if (publishPathId) void endBrb(publishPathId);
@@ -1353,6 +1361,7 @@ export default function Index() {
 			{chatOverlayMode === "floating" ? (
 				<FloatingChatLayer
 					disappearingMessages={chatPreferences.disappearingMessages}
+					hinged={hinged}
 					messages={liveChat.messages}
 					onPositionChange={(position) =>
 						updateChatPreferences((current) => ({
@@ -1364,13 +1373,23 @@ export default function Index() {
 				/>
 			) : null}
 			{chatEnabled && chatPreferences.alerts ? (
-				<AlertBanner alerts={liveChat.alerts} />
+				<AlertBanner alerts={liveChat.alerts} hinged={hinged} />
 			) : null}
 			{toast ? (
 				<View
 					accessibilityLiveRegion="polite"
 					pointerEvents="none"
-					style={styles.toast}
+					style={
+						hinged
+							? [
+									styles.toast,
+									{
+										left: styles.toast.left + insets.left,
+										right: styles.toast.right + insets.right,
+									},
+								]
+							: styles.toast
+					}
 				>
 					<View style={styles.toastContent}>
 						{toast.spinning ? (

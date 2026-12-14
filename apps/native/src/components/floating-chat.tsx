@@ -6,15 +6,21 @@ import {
 	PROVIDER_PRESENTATION,
 } from "@VISP/api/chat/contract";
 import { Image } from "expo-image";
-import { useEffect, useState } from "react";
-import { Text, useWindowDimensions, View } from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { StyleSheet, Text, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, {
 	runOnJS,
 	useAnimatedStyle,
 	useSharedValue,
 } from "react-native-reanimated";
+import {
+	ReservedRegionsProvider,
+	useReservedRegions,
+} from "react-native-reserved-regions";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { FloatingPosition, VisibleChatMessage } from "../lib/chat-model";
+import { clampFloatingPosition } from "../lib/floating-position";
 
 function Fragment({ fragment }: { fragment: ChatFragment }) {
 	const [failed, setFailed] = useState(false);
@@ -92,27 +98,110 @@ function keyedBadges(badges: ChatBadge[]) {
 	});
 }
 
-export function FloatingChat({
-	messages,
-	onPositionChange,
-	position,
-}: {
+type Insets = { top: number; right: number; bottom: number; left: number };
+type Rect = { x: number; y: number; width: number; height: number };
+type FloatingChatProps = {
 	messages: VisibleChatMessage[];
 	onPositionChange: (position: FloatingPosition) => void;
 	position: FloatingPosition;
-}) {
-	const { height, width } = useWindowDimensions();
-	const maxX = Math.max(0, width - 300);
-	const maxY = Math.max(0, height - 180);
-	const x = useSharedValue(Math.min(maxX, position.x));
-	const y = useSharedValue(Math.min(maxY, position.y));
+};
+
+const NO_INSETS: Insets = { bottom: 0, left: 0, right: 0, top: 0 };
+const NO_OCCLUSIONS: Rect[] = [];
+const BOX_SIZE = { height: 180, width: 300 };
+
+export function FloatingChat({
+	hinged,
+	...props
+}: FloatingChatProps & { hinged: boolean }) {
+	if (!hinged) {
+		return (
+			<FloatingChatBox
+				{...props}
+				insets={NO_INSETS}
+				occlusions={NO_OCCLUSIONS}
+			/>
+		);
+	}
+	// Reserved regions need a provider whose bounds are the window, so frames
+	// match the coordinates the box is positioned in.
+	return (
+		<ReservedRegionsProvider
+			pointerEvents="box-none"
+			style={StyleSheet.absoluteFill}
+		>
+			<HingedFloatingChat {...props} />
+		</ReservedRegionsProvider>
+	);
+}
+
+function HingedFloatingChat(props: FloatingChatProps) {
+	const insets = useSafeAreaInsets();
+	const regions = useReservedRegions();
+	const occlusions = useMemo(
+		() =>
+			regions
+				.filter((region) => region.kind === "occlusion")
+				.map((region) => region.frame),
+		[regions],
+	);
+	return (
+		<FloatingChatBox
+			{...props}
+			insets={{
+				bottom: insets.bottom,
+				left: insets.left,
+				right: insets.right,
+				top: insets.top,
+			}}
+			occlusions={occlusions}
+		/>
+	);
+}
+
+function FloatingChatBox({
+	insets,
+	messages,
+	occlusions,
+	onPositionChange,
+	position,
+}: FloatingChatProps & { insets: Insets; occlusions: Rect[] }) {
+	const window = useWindowDimensions();
+	const { bottom, left, right, top } = insets;
+	const clamp = (candidate: FloatingPosition) => {
+		"worklet";
+		return clampFloatingPosition({
+			insets: { bottom, left, right, top },
+			occlusions,
+			position: candidate,
+			size: BOX_SIZE,
+			window: { height: window.height, width: window.width },
+		});
+	};
+	const start = clamp(position);
+	const x = useSharedValue(start.x);
+	const y = useSharedValue(start.y);
 	const originX = useSharedValue(position.x);
 	const originY = useSharedValue(position.y);
 
+	// biome-ignore lint/correctness/useExhaustiveDependencies: clamp is rebuilt every render from the values listed here.
 	useEffect(() => {
-		x.value = Math.max(0, Math.min(maxX, position.x));
-		y.value = Math.max(0, Math.min(maxY, position.y));
-	}, [maxX, maxY, position.x, position.y, x, y]);
+		const next = clamp(position);
+		x.value = next.x;
+		y.value = next.y;
+	}, [
+		bottom,
+		left,
+		right,
+		top,
+		occlusions,
+		window.height,
+		window.width,
+		position.x,
+		position.y,
+		x,
+		y,
+	]);
 
 	const pan = Gesture.Pan()
 		.onBegin(() => {
@@ -120,8 +209,12 @@ export function FloatingChat({
 			originY.value = y.value;
 		})
 		.onUpdate(({ translationX, translationY }) => {
-			x.value = Math.max(0, Math.min(maxX, originX.value + translationX));
-			y.value = Math.max(0, Math.min(maxY, originY.value + translationY));
+			const next = clamp({
+				x: originX.value + translationX,
+				y: originY.value + translationY,
+			});
+			x.value = next.x;
+			y.value = next.y;
 		})
 		.onEnd(() => runOnJS(onPositionChange)({ x: x.value, y: y.value }));
 	const animatedStyle = useAnimatedStyle(() => ({

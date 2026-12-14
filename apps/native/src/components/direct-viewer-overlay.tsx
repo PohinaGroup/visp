@@ -2,7 +2,7 @@ import { PROVIDER_CHIP, PROVIDER_PRESENTATION } from "@VISP/api/chat/contract";
 import type { DirectProvider } from "@VISP/api/direct";
 import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import { apiClient } from "../lib/backend";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -45,13 +45,18 @@ export function useDirectViewerCounts(
 	return counts;
 }
 
+const TOP_EDGES: Edge[] = ["top"];
+const HINGED_EDGES: Edge[] = ["top", "left", "right"];
+
 export function DirectViewerOverlay({
 	active,
 	counts,
+	hinged,
 	providers,
 }: {
 	active: boolean;
 	counts: Record<DirectProvider, number | null>;
+	hinged: boolean;
 	providers: DirectProvider[];
 }) {
 	if (!active || providers.length === 0) return null;
@@ -63,7 +68,11 @@ export function DirectViewerOverlay({
 		.join(", ");
 
 	return (
-		<SafeAreaView edges={["top"]} pointerEvents="none" style={styles.layer}>
+		<SafeAreaView
+			edges={hinged ? HINGED_EDGES : TOP_EDGES}
+			pointerEvents="none"
+			style={styles.layer}
+		>
 			<View
 				accessibilityLabel={accessibilityLabel}
 				accessibilityLiveRegion="polite"
