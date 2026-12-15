@@ -486,3 +486,31 @@ Live with the front camera while folded, `Stream 0:00:02` to `0:00:10`, state `R
 - The rotate button tap on the inner display (C1). The window turned to portrait and back between `p1-f04-d2` and `p1-f07-d2`, but no frame shows whether a tap or a physical turn caused it.
 - The outer display in landscape with the rail off (D3).
 - A stream sitting in `reconnecting` across folds (plan review focus 3).
+
+## Phase 1 continuity
+
+One live stream on the real Duo to staging on 2026-12-15, with the phase 1 build at `1728ce6` plus the measuring panel. Frames are named `c-fNN-d1` (outer display) and `c-fNN-d2` (inner display).
+
+**Result: passed for three fold cycles. The plan asked for ten cycles and a rotation, which this run does not cover.**
+
+| Check | Evidence |
+|---|---|
+| The phone never left the live state | State pill `RELAY CONNECTED` in every frame from `c-f06-d2` (11:50:50) to `c-f21-d2` (11:51:50) |
+| One unbroken stream | Stream timer runs from 0:00:03 to 0:01:02 with no reset; clock minus timer stays at 47 to 48 s |
+| No interruption, runtime error or detach | `intr=2 end=2 rtErr=0 | win+1 win-0 | bg 2/0` before going live (`c-f04-d2`) and in every later frame |
+| Format unchanged | `Front camera · 1080p · 30 fps · SRT` in every legible frame |
+| One session on the relay | Staging `relay_stream_session`: one row, 11:50:48.006 to 11:51:52.206, 64 s, `srtConn`. Read by Joni with a read-only query |
+
+Poses reached while live, from the panel's hinge status: `closed` three times, `partiallyOpen` four times, `fullyOpen` four times.
+
+### Not covered
+
+- **Ten cycles.** Three were run here. Phase 0 added two folds and two unfolds on the rear camera (F6).
+- **Rotation while live.** The window stayed 669x951 on the inner display and 466x678 on the outer display.
+- **Resolution on the relay.** The database does not store it. The phone's info line is the only evidence.
+- **A stream in `reconnecting` across folds** (plan review focus 3). Not run.
+- **Outer display in landscape with the rail off (D3).** The phone was held sideways while folded (`c-f00-d1` to `c-f02-d1`), but the app stayed in portrait. The likely cause is the orientation lock the app sets when a stream stops, left from the 11:43 test. Not verified.
+
+### Microphone warning
+
+The app showed "No microphone signal" from `c-f10-d2` (0:00:19) until the stream stopped. It appears when the microphone level stays under 0.02 for 15 s while live (`src/app/index.tsx`). Joni reports the room was silent. The microphone was not tested with sound across a fold.
