@@ -182,9 +182,11 @@ final class VispSrtView: ExpoView {
   /// True on a device with a hinge (iPhone Duo). Gates Duo-only behaviour.
   var hinged = false {
     didSet {
+      guard hinged != oldValue else { return }
+      replaceRotationCoordinator()
       // Returns early while a stream is live (lockedOrientation is set), so it
       // can only re-pick the preview orientation.
-      if hinged != oldValue { applyVideoOrientationIfNeeded() }
+      applyVideoOrientationIfNeeded()
     }
   }
 
@@ -241,7 +243,17 @@ final class VispSrtView: ExpoView {
   private var videoBitrateCeiling = 3_500_000
   private var targetVideoBitrate = 3_500_000
   private var bondingMode = "off"
-  private var videoDevice: AVCaptureDevice?
+  private var videoDevice: AVCaptureDevice? {
+    didSet {
+      guard hinged else { return }
+      if videoDevice !== oldValue { replaceRotationCoordinator() }
+    }
+  }
+  /// Hinge devices only: the attached camera's `AVCaptureDevice.RotationCoordinator`
+  /// (iOS 17+), typed loosely because a stored property cannot carry an
+  /// availability check. Nil whenever `hinged` is false or no camera is attached.
+  private var rotationCoordinator: NSObject?
+  private var rotationObservation: NSKeyValueObservation?
   private let audioIsolation = AudioIsolationProcessor()
   private let liveCaptions = LiveCaptionsController()
   private var audioInputTask: Task<Void, Never>?
@@ -1771,9 +1783,52 @@ final class VispSrtView: ExpoView {
       boundsPortrait: bounds.height > bounds.width,
       device: DeviceUtil.videoOrientation(by: UIDevice.current.orientation)
         .map(Self.outputOrientation(from:)),
+      camera: hinged ? cameraOrientation() : nil,
       hinged: hinged
     )
     return Self.videoOrientation(from: resolved)
+  }
+
+  /// The attached camera's horizon-level orientation, from gravity and how
+  /// that camera is mounted. Nil without a coordinator or a right-angle reading.
+  private func cameraOrientation() -> OutputOrientation? {
+    guard
+      #available(iOS 17.0, *),
+      let coordinator = rotationCoordinator as? AVCaptureDevice.RotationCoordinator
+    else {
+      return nil
+    }
+    return OutputOrientation(
+      horizonLevelAngle: Double(coordinator.videoRotationAngleForHorizonLevelCapture)
+    )
+  }
+
+  /// Drops the current rotation coordinator and, on a hinge device with a
+  /// camera attached, starts one for that camera. It only reads the camera's
+  /// attitude and never touches the capture session; a new reading goes
+  /// through applyVideoOrientationIfNeeded(), which does nothing while live.
+  private func replaceRotationCoordinator() {
+    rotationObservation?.invalidate()
+    rotationObservation = nil
+    rotationCoordinator = nil
+    guard hinged, let videoDevice, #available(iOS 17.0, *) else {
+      return
+    }
+    let coordinator = AVCaptureDevice.RotationCoordinator(device: videoDevice, previewLayer: nil)
+    // The KVO handler is not main-actor isolated; a main-actor closure is
+    // Sendable, so the handler hops through it without capturing the view.
+    let reapply: @MainActor () -> Void = { [weak self] in
+      self?.applyVideoOrientationIfNeeded()
+    }
+    // .initial: an idle camera switch re-picks the orientation from the new
+    // camera's first reading instead of waiting for the phone to move.
+    rotationObservation = coordinator.observe(
+      \.videoRotationAngleForHorizonLevelCapture,
+      options: [.initial, .new]
+    ) { _, _ in
+      Task { @MainActor in reapply() }
+    }
+    rotationCoordinator = coordinator
   }
 
   private static func outputOrientation(from orientation: AVCaptureVideoOrientation)
