@@ -17,8 +17,8 @@ export type ObsControl = {
 /**
  * OBS remote-control state. Lives above the stream screen's control tree so a
  * layout swap neither drops the status, closes the scene sheet nor loses a Watch
- * command. While `enabled` is false nothing polls or listens and all state is
- * reset, as it was when the controls were not mounted.
+ * command. While `enabled` is false nothing polls or listens; busy and the
+ * scene sheet reset, and the last status is kept until `enabled` turns on.
  */
 export function useObsControl({
 	enabled,
@@ -34,6 +34,15 @@ export function useObsControl({
 	// Bumped whenever `enabled` turns off, so a mutation that settles afterwards
 	// cannot write into the next enabled period.
 	const generation = useRef(0);
+
+	// The last status stays while disabled (the Watch snapshot kept it when the
+	// controls unmounted). Enabling starts from undefined, as a fresh mount did;
+	// done during render so a stale status never reaches the controls.
+	const [wasEnabled, setWasEnabled] = useState(false);
+	if (enabled !== wasEnabled) {
+		setWasEnabled(enabled);
+		if (enabled) setStatus(undefined);
+	}
 
 	// The 3s poll returns a fresh object every tick. Keeping the previous
 	// identity when nothing changed stops a re-render of the whole stream screen,
@@ -86,7 +95,6 @@ export function useObsControl({
 			inFlight.current = false;
 			setBusy(false);
 			setScenesOpen(false);
-			setStatus(undefined);
 		};
 	}, [enabled, updateStatus]);
 
