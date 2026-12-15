@@ -173,6 +173,39 @@ private final class PreviewFrameTap: MediaMixerOutput, @unchecked Sendable {
   func mixer(_ mixer: MediaMixer, didOutput buffer: AVAudioPCMBuffer, when: AVAudioTime) {}
 }
 
+// Cuts the centred, screen-sized part out of the camera image that aspect fill
+// has scaled past the screen, and moves it to the origin, where the GPU
+// renderer composites it. HaishinKit applies fill's `region` only on its CPU
+// path, so without this the GPU path streams the image's bottom or left edge.
+// Registered only while a forced stream shape crops the camera frame; read and
+// written only on the ScreenActor, so the size needs no locking.
+private final class CentreCropEffect: VideoEffect, @unchecked Sendable {
+  var screenSize: CGSize
+
+  init(screenSize: CGSize) {
+    self.screenSize = screenSize
+  }
+
+  func execute(_ image: CIImage) -> CIImage {
+    let extent = image.extent
+    let crop = OutputShapePolicy.centreCrop(
+      imageWidth: extent.width,
+      imageHeight: extent.height,
+      screenWidth: screenSize.width,
+      screenHeight: screenSize.height
+    )
+    let rect = CGRect(
+      x: extent.minX + crop.x,
+      y: extent.minY + crop.y,
+      width: crop.width,
+      height: crop.height
+    )
+    return image
+      .cropped(to: rect)
+      .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+  }
+}
+
 @MainActor
 final class VispSrtView: ExpoView {
   let onStateChange = EventDispatcher()
@@ -249,6 +282,8 @@ final class VispSrtView: ExpoView {
   private var videoMixerOffscreen: Bool?
   private var liveCaptionsActive = false
   @ScreenActor private var watermarkScreenObject: ImageScreenObject?
+  /// Non-nil exactly while it is registered on the current mixer's screen.
+  @ScreenActor private var centreCropEffect: CentreCropEffect?
   private static let watermarkBitmap = renderWatermarkOverlay()?.cgImage
   private static let chatImageCache = NSCache<NSURL, UIImage>()
   private var retryPolicy = RetryPolicy()
@@ -594,15 +629,26 @@ final class VispSrtView: ExpoView {
     let offscreen = hasOverlays || cropsCapture
     let targetSize = activeScreenSize()
     let screen = await mixer.screen
-    await Task { @ScreenActor in
+    await Task { @ScreenActor [weak self] in
       if !screen.isGPURendererEnabled {
         screen.isGPURendererEnabled = true
       }
-      // Set once and never toggled: when the screen and the camera frame have
-      // the same shape, fill draws exactly what fit draws; when they differ,
-      // fill is the centre crop.
-      if screen.videoTrackGravity != .resizeAspectFill {
-        screen.videoTrackGravity = .resizeAspectFill
+      // Fill plus the centre-crop effect only while a crop is active. Without
+      // one the camera object keeps the library default (fit) and no effect,
+      // exactly the pipeline from before stream shapes existed.
+      if cropsCapture {
+        if let effect = self?.centreCropEffect {
+          effect.screenSize = targetSize
+        } else {
+          let effect = CentreCropEffect(screenSize: targetSize)
+          _ = screen.registerVideoEffect(effect)
+          screen.videoTrackGravity = .resizeAspectFill
+          self?.centreCropEffect = effect
+        }
+      } else if let effect = self?.centreCropEffect {
+        _ = screen.unregisterVideoEffect(effect)
+        screen.videoTrackGravity = .resizeAspect
+        self?.centreCropEffect = nil
       }
       if screen.size != targetSize {
         screen.size = targetSize
@@ -1567,6 +1613,7 @@ final class VispSrtView: ExpoView {
       self?.chatScreenObject = nil
       self?.captionsScreenObject = nil
       self?.watermarkScreenObject = nil
+      self?.centreCropEffect = nil
     }.value
     mixer = nil
     videoDevice = nil

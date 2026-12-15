@@ -299,7 +299,7 @@ export default function Index() {
 	const [selectedZoom, setSelectedZoom] = useState(1);
 	const [signingIn, setSigningIn] = useState<SignInProvider>();
 	const [state, setState] = useState<StreamState>("idle");
-	// The open Duo's stream shape. Kept across folds; sent only while open.
+	// The open Duo's stream shape. Kept across folds; sent only in the panes.
 	const [outputShape, setOutputShape] = useState<OutputShape>("auto");
 	const [preflighting, setPreflighting] = useState(false);
 	const [reconnectAttempt, setReconnectAttempt] = useState<number>();
@@ -1444,7 +1444,7 @@ export default function Index() {
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
-				outputShape={effectiveOutputShape(outputShape, orientationButtonHidden)}
+				outputShape={effectiveOutputShape(outputShape, layout)}
 				previewFit={cameraFrame !== null}
 				ref={attachCamera}
 				style={

@@ -1,3 +1,5 @@
+import type { StreamLayout } from "./stream-layout";
+
 /**
  * The stream's shape on an open foldable. "auto" follows how the cameras are
  * held; the others force 9:16 or 16:9 by centre-cropping the camera frame.
@@ -35,10 +37,15 @@ export function outputShapeAccessibilityLabel(shape: OutputShape): string {
 	return ACCESSIBILITY_LABEL[shape];
 }
 
-/** The shape sent to the camera view: the chosen one while the hinge is open, else "auto". */
+/**
+ * The shape sent to the camera view: the chosen one in the panes layout, the
+ * only place its button shows, else "auto", so no shape is in force without a
+ * button to see or change it. Takes the layout pick, not whether the deck is
+ * drawn yet, so the shape does not flip for a moment after each unfold.
+ */
 export function effectiveOutputShape(
 	chosen: OutputShape,
-	hingeOpen: boolean,
+	layout: StreamLayout,
 ): OutputShape {
-	return hingeOpen ? chosen : "auto";
+	return layout === "panes" ? chosen : "auto";
 }

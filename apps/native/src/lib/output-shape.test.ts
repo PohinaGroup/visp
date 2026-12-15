@@ -37,12 +37,13 @@ describe("outputShapeAccessibilityLabel", () => {
 });
 
 describe("effectiveOutputShape", () => {
-	test("a closed hinge sends auto", () => {
-		expect(effectiveOutputShape("landscape", false)).toBe("auto");
+	test("the overlay layout sends auto", () => {
+		expect(effectiveOutputShape("landscape", "overlay")).toBe("auto");
+		expect(effectiveOutputShape("portrait", "overlay")).toBe("auto");
 	});
 
-	test("an open hinge sends the chosen shape", () => {
-		expect(effectiveOutputShape("landscape", true)).toBe("landscape");
-		expect(effectiveOutputShape("auto", true)).toBe("auto");
+	test("the panes layout, where the deck's button shows, sends the chosen shape", () => {
+		expect(effectiveOutputShape("landscape", "panes")).toBe("landscape");
+		expect(effectiveOutputShape("auto", "panes")).toBe("auto");
 	});
 });

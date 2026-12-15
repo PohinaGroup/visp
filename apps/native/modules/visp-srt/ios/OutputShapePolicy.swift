@@ -32,6 +32,28 @@ enum OutputShapePolicy {
     return (shape == .landscape) != isLandscape(orientation)
   }
 
+  /// The centred, screen-sized part of the camera image once aspect fill has
+  /// scaled it, relative to the image's own origin. The offset is rounded to
+  /// whole pixels and kept inside the image; equal sizes give the whole image.
+  static func centreCrop(
+    imageWidth: Double, imageHeight: Double,
+    screenWidth: Double, screenHeight: Double
+  ) -> (x: Double, y: Double, width: Double, height: Double) {
+    let width = min(screenWidth, imageWidth)
+    let height = min(screenHeight, imageHeight)
+    return (
+      centredOffset(spare: imageWidth - width),
+      centredOffset(spare: imageHeight - height),
+      width,
+      height
+    )
+  }
+
+  private static func centredOffset(spare: Double) -> Double {
+    guard spare > 0 else { return 0 }
+    return min((spare / 2).rounded(), spare.rounded(.down))
+  }
+
   private static func isLandscape(_ orientation: OutputOrientation) -> Bool {
     orientation == .landscapeLeft || orientation == .landscapeRight
   }
