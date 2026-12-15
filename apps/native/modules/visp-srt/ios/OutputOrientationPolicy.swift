@@ -5,19 +5,50 @@ enum OutputOrientation: Equatable {
   case portrait, portraitUpsideDown, landscapeLeft, landscapeRight
 }
 
+/// For one camera, the rotation in degrees from its native sensor orientation
+/// that makes its output upright for each orientation, as
+/// `AVCaptureDevice.RotationCoordinator.videoRotationAngleRelative(toDeviceOrientation:)`
+/// reports it (iOS 27+). The values differ between cameras.
+struct CameraUprightAngles: Equatable {
+  var portrait: Double
+  var portraitUpsideDown: Double
+  var landscapeLeft: Double
+  var landscapeRight: Double
+
+  /// A camera mounted the usual iPhone way: upright in landscapeRight unrotated.
+  static let standard = CameraUprightAngles(
+    portrait: 90, portraitUpsideDown: 270, landscapeLeft: 180, landscapeRight: 0
+  )
+}
+
 extension OutputOrientation {
   /// Maps a rotation coordinator's `videoRotationAngleForHorizonLevelCapture`
-  /// (degrees from the sensor's native landscape) to the matching connection
-  /// orientation: 0 -> .landscapeRight, 90 -> .portrait, 180 -> .landscapeLeft,
-  /// 270 -> .portraitUpsideDown. Any other value, or a non-finite one, -> nil.
+  /// with the fixed table of a standard camera: 0 -> .landscapeRight,
+  /// 90 -> .portrait, 180 -> .landscapeLeft, 270 -> .portraitUpsideDown.
+  /// Any other value, or a non-finite one, -> nil.
   init?(horizonLevelAngle: Double) {
-    switch horizonLevelAngle {
-    case 0: self = .landscapeRight
-    case 90: self = .portrait
-    case 180: self = .landscapeLeft
-    case 270: self = .portraitUpsideDown
-    default: return nil
+    self.init(horizonLevelAngle: horizonLevelAngle, uprightAngles: .standard)
+  }
+
+  /// The orientation for which this camera needs exactly the horizon-level
+  /// rotation, so the connection's orientation rotates its frames level.
+  /// Nil for a horizon angle other than 0, 90, 180 or 270, and when no
+  /// orientation or more than one has that angle.
+  init?(horizonLevelAngle: Double, uprightAngles: CameraUprightAngles) {
+    guard [0, 90, 180, 270].contains(horizonLevelAngle) else {
+      return nil
     }
+    let candidates: [(OutputOrientation, Double)] = [
+      (.portrait, uprightAngles.portrait),
+      (.portraitUpsideDown, uprightAngles.portraitUpsideDown),
+      (.landscapeLeft, uprightAngles.landscapeLeft),
+      (.landscapeRight, uprightAngles.landscapeRight),
+    ]
+    let matches = candidates.filter { $0.1 == horizonLevelAngle }
+    guard matches.count == 1 else {
+      return nil
+    }
+    self = matches[0].0
   }
 }
 

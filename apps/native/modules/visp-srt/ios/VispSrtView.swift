@@ -1844,8 +1844,33 @@ final class VispSrtView: ExpoView {
     else {
       return nil
     }
-    return OutputOrientation(
-      horizonLevelAngle: Double(coordinator.videoRotationAngleForHorizonLevelCapture)
+    let angle = Double(coordinator.videoRotationAngleForHorizonLevelCapture)
+    // iOS 27 says per camera which rotation each orientation stands for; a
+    // camera need not be mounted like the rear one (the open Duo's front
+    // camera is 180 degrees off the fixed table).
+    if #available(iOS 27.0, *),
+       let perCamera = OutputOrientation(
+         horizonLevelAngle: angle,
+         uprightAngles: Self.uprightAngles(of: coordinator)
+       )
+    {
+      return perCamera
+    }
+    return OutputOrientation(horizonLevelAngle: angle)
+  }
+
+  @available(iOS 27.0, *)
+  private static func uprightAngles(
+    of coordinator: AVCaptureDevice.RotationCoordinator
+  ) -> CameraUprightAngles {
+    func angle(_ orientation: AVCaptureVideoOrientation) -> Double {
+      Double(coordinator.videoRotationAngleRelative(toDeviceOrientation: orientation))
+    }
+    return CameraUprightAngles(
+      portrait: angle(.portrait),
+      portraitUpsideDown: angle(.portraitUpsideDown),
+      landscapeLeft: angle(.landscapeLeft),
+      landscapeRight: angle(.landscapeRight)
     )
   }
 
