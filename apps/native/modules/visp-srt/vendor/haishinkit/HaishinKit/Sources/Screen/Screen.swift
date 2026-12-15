@@ -42,6 +42,14 @@ public final class Screen: ScreenObjectContainerConvertible {
         }
     }
 
+    /// VISP patch: the gravity of the built-in camera object. The app sets
+    /// aspect fill so a stream shape that differs from the camera frame's is a
+    /// centre crop instead of a letterbox.
+    public var videoTrackGravity: AVLayerVideoGravity {
+        get { videoTrackScreenObject.videoGravity }
+        set { videoTrackScreenObject.videoGravity = newValue }
+    }
+
     /// Specifies the gpu rendering enabled.
     @available(*, deprecated)
     public var isGPURendererEnabled = false {
