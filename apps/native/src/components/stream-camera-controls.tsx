@@ -1,7 +1,7 @@
 import * as UI from "@expo/ui";
 import { useEffect, useState } from "react";
 import { Linking, Pressable, ScrollView, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import type {
 	BondingMode,
 	CameraCapability,
@@ -39,6 +39,9 @@ function formatElapsed(milliseconds: number): string {
 	return `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
+const TOP_BOTTOM_EDGES: Edge[] = ["top", "bottom"];
+const HINGED_EDGES: Edge[] = ["top", "bottom", "left", "right"];
+
 export function StreamCameraControls({
 	activeMicrophoneName,
 	actionPending,
@@ -56,6 +59,7 @@ export function StreamCameraControls({
 	errorCode,
 	exposureBias,
 	focusExposureLocked,
+	hinged,
 	imageStabilizationActive,
 	linkStats,
 	linkStatsFresh,
@@ -73,6 +77,7 @@ export function StreamCameraControls({
 	onToggleMute,
 	onToggleOrientation,
 	onToggleStream,
+	orientationButtonHidden = false,
 	qualityFallbackRecommended,
 	reconnectStartedAt,
 	selectedZoom,
@@ -101,6 +106,7 @@ export function StreamCameraControls({
 	errorCode?: string;
 	exposureBias: number;
 	focusExposureLocked: boolean;
+	hinged: boolean;
 	imageStabilizationActive: boolean;
 	linkStats: ReturnType<
 		typeof import("../lib/use-link-stats-reporter").useLinkStatsReporter
@@ -120,6 +126,8 @@ export function StreamCameraControls({
 	onToggleMute: () => void;
 	onToggleOrientation: () => void;
 	onToggleStream: () => void;
+	/** Keeps the button's slot but drops the button, so Go Live does not move. */
+	orientationButtonHidden?: boolean;
 	qualityFallbackRecommended: boolean;
 	reconnectStartedAt?: number;
 	selectedZoom: number;
@@ -170,7 +178,10 @@ export function StreamCameraControls({
 					style={styles.focusSurface}
 				/>
 			) : null}
-			<SafeAreaView edges={["top", "bottom"]} style={styles.controls}>
+			<SafeAreaView
+				edges={hinged ? HINGED_EDGES : TOP_BOTTOM_EDGES}
+				style={styles.controls}
+			>
 				<View style={styles.topBar}>
 					<View style={styles.statusCluster}>
 						<View
@@ -427,7 +438,14 @@ export function StreamCameraControls({
 								{streaming ? "Stop" : "Go Live"}
 							</Text>
 						</Pressable>
-						{!IS_WEB ? (
+						{!IS_WEB && orientationButtonHidden ? (
+							<View
+								accessibilityElementsHidden
+								importantForAccessibility="no-hide-descendants"
+								style={styles.roundButtonSpacer}
+							/>
+						) : null}
+						{!IS_WEB && !orientationButtonHidden ? (
 							<Pressable
 								accessibilityLabel="Change orientation"
 								accessibilityRole="button"

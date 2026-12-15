@@ -6,11 +6,11 @@
 - **F3:** `lockAsync` never rejects, but on the inner display PORTRAIT_UP resolves without rotating. A resolved lock does not prove a rotation happened, so check the window size afterwards.
 - **F4:** Use the window scene's interface orientation, which always held a real value open and closed. Do not use `UIDevice.orientation`, which disagreed with the interface in most frames.
 - **F5, resolution:** back and front each resolve to a device in every captured pose. This does not show which way the Front Camera faces when the phone is open (see F5).
-- **F5, interruption on fold:** unknown for the front camera. A live rear-camera session was not interrupted by two folds and two unfolds in landscape (all counters 0).
+- **F5, interruption on fold:** the front camera is not interrupted by a fold (phase 1 device round). A live rear-camera session was not interrupted by two folds and two unfolds in landscape (all counters 0).
 - **F6:** In round 2, with the rear camera, fold and unfold neither detached the camera view nor triggered the background stop, idle or live. A live stream stayed live across two folds and two unfolds in landscape. This is not shown for the front camera or for live folds into portrait.
 - **F7:** `ArrangementView` split works in the three poses captured. Each pane settles to one rect per pose. When closed only Primary is shown. When half-open in portrait, the split sits on the fold division, with Primary above and Secondary below at unequal sizes. That the split follows the fold is inferred from matching coordinates.
 - **F8:** The app already uses the scene lifecycle.
-- **F9:** Unresolved. The pocket-controls decision cannot be taken from phase 0. It needs one capture of the live overlay on the outer display in portrait with no debug panel. Whatever the label, system chrome already clips app controls on the outer display (D2, D3).
+- **F9:** On the outer display in portrait while live, the app's controls do not overlap each other (phase 1 device round). Chat and alerts were not on screen, so crowding with those is not checked. Whatever the label, system chrome already clips app controls on the outer display (D2, D3).
 
 ## Sources
 
@@ -439,3 +439,84 @@ The stream went live from the inner display in landscape between `r2-f08-d2` (id
 - **Rotate button (C1).** No frame shows the rotate button tap on the inner display.
 - **Live lock value (C2).** No frame shows the `locked` value while live from the inner display.
 - **Out of scope by ruling:** Split View, upside-down portrait, and the opposite landscape direction on each display are not captured. Upside-down appears once by chance, in `r2-f34-d2`.
+
+## Phase 1 device round (2026-12-15)
+
+One recording on the real Duo, 11:42:11 to 11:43:27, with the phase 1 build at `1728ce6` plus the measuring panel, built on Xcode 27.3. Frames are named `p1-fNN-d1` (outer display) and `p1-fNN-d2` (inner display). This round closes two items from "Not captured" and checks the task 7 fix.
+
+The rotate button is hidden on the inner display from this branch on, because the lock resolves without rotating there (F3); the tap itself was never observed (C1).
+
+### Front camera across a fold (closes F5)
+
+- The front camera was active from `p1-f10-d2` to `p1-f20-d1`: open, folded, open, folded, then live while folded.
+- The counters read `intr=1 end=1 rtErr=0 | win+1 win-0` in every one of those frames. They read the same in the rear-camera frames before the switch (`p1-f04-d2`, `bg 1/0`), so the one interruption came from an earlier trip to the background, not from a fold.
+- The preview kept showing a picture in every front-camera frame.
+- iOS does not interrupt a front-camera session on fold or unfold. The task 6 stop gate is cleared and task 8 stays skipped.
+
+### Cameras by facing: task 6 skipped
+
+- `front` resolved to `Front Camera | BuiltInWideAngleCamera` and showed the person holding the phone on the inner display (`p1-f10-d2`, `p1-f12-d2`) and on the outer display (`p1-f11-d1`, `p1-f15-d1`).
+- `back` resolved to `Back Dual Wide Camera` and showed the room in every pose, here and in phase 0.
+- The direction coordinator still reports an empty forward list (`p1-f15-d1`), so it would add nothing.
+- This meets the plan's skip condition for task 6. Not checked: the front camera in the half-open pose.
+
+### Task 8: skipped
+
+Task 8 is skipped: there is no detach and no background stop across folds (F6), and the front camera now shows the same (see "Front camera across a fold").
+
+### Insets with the vertical status rail turned off
+
+Task 7 sets `verticalBarBehaviorIOS="disabled"` on hinge devices. With it, the status bar runs along the top in every pose captured and the side insets are zero.
+
+| Pose | Safe insets | Occlusions | Frames |
+|---|---|---|---|
+| Open, inner, landscape 951x669 | t82 b34 l0 r0 | 807,0 144x82 | `p1-f04-d2`, `p1-f07-d2` |
+| Open, inner, portrait 669x951 | t82 b34 l0 r0 | 525,0 144x82 | `p1-f05-d2`, `p1-f06-d2` |
+| Folded, outer, portrait 466x678 | t82 b34 l0 r0 | 399.7,29.3 37x37 and 244.3,0 221.7x82 | `p1-f15-d1`, `p1-f16-d1` |
+
+- The fix works through the top inset, not the side insets. The `left` and `right` safe-area edges that task 7 adds are inert while the rail is off.
+- D1 is fixed: Settings sits below the status area on the inner display in landscape (`p1-f01-d2` to `p1-f03-d2`).
+- D2 is fixed: the whole top row is below the cutout and status bar on the outer display in portrait (`p1-f11-d1`, `p1-f15-d1` to `p1-f20-d1`).
+- D3 is not checked: no frame shows the outer display in landscape.
+
+### Live on the outer display in portrait (closes the F9 gap)
+
+Live with the front camera while folded, `Stream 0:00:02` to `0:00:10`, state `RELAY CONNECTED` (`p1-f17-d1` to `p1-f19-d1`).
+
+- The top row, the destination banner, the info line, the stats HUD, the zoom chip and the bottom row do not overlap each other, and nothing is under the cutout.
+- The only overlap is the measuring panel's own DBG button over the banner, which does not ship.
+- No chat or alerts were on screen, so crowding with those is still unknown.
+
+### Still not captured
+
+- The rotate button tap on the inner display (C1). The window turned to portrait and back between `p1-f04-d2` and `p1-f07-d2`, but no frame shows whether a tap or a physical turn caused it.
+- The outer display in landscape with the rail off (D3).
+- A stream sitting in `reconnecting` across folds (plan review focus 3).
+
+## Phase 1 continuity
+
+One live stream on the real Duo to staging on 2026-12-15, with the phase 1 build at `1728ce6` plus the measuring panel. Frames are named `c-fNN-d1` (outer display) and `c-fNN-d2` (inner display).
+
+**Result: passed for three fold cycles. The plan asked for ten cycles and a rotation, which this run does not cover.**
+
+| Check | Evidence |
+|---|---|
+| The phone never left the live state | State pill `RELAY CONNECTED` in every frame from `c-f06-d2` (11:50:50) to `c-f21-d2` (11:51:50) |
+| One unbroken stream | Stream timer runs from 0:00:03 to 0:01:02 with no reset; clock minus timer stays at 47 to 48 s |
+| No interruption, runtime error or detach | `intr=2 end=2 rtErr=0 | win+1 win-0 | bg 2/0` before going live (`c-f04-d2`) and in every later frame |
+| Format unchanged | `Front camera · 1080p · 30 fps · SRT` in every legible frame |
+| One session on the relay | Staging `relay_stream_session`: one row, 11:50:48.006 to 11:51:52.206, 64 s, `srtConn`. Read by Joni with a read-only query |
+
+Poses reached while live, from the panel's hinge status: `closed` three times, `partiallyOpen` four times, `fullyOpen` four times.
+
+### Not covered
+
+- **Ten cycles.** Three were run here. Phase 0 added two folds and two unfolds on the rear camera (F6).
+- **Rotation while live.** The window stayed 669x951 on the inner display and 466x678 on the outer display.
+- **Resolution on the relay.** The database does not store it. The phone's info line is the only evidence.
+- **A stream in `reconnecting` across folds** (plan review focus 3). Not run.
+- **Outer display in landscape with the rail off (D3).** The phone was held sideways while folded (`c-f00-d1` to `c-f02-d1`), but the app stayed in portrait. The likely cause is the orientation lock the app sets when a stream stops, left from the 11:43 test. Not verified.
+
+### Microphone warning
+
+The app showed "No microphone signal" from `c-f10-d2` (0:00:19) until the stream stopped. It appears when the microphone level stays under 0.02 for 15 s while live (`src/app/index.tsx`). Joni reports the room was silent. The microphone was not tested with sound across a fold.

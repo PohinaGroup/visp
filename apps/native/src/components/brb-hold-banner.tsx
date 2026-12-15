@@ -1,7 +1,7 @@
 import type { DirectProvider } from "@VISP/api/direct";
 import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import { providerLabel } from "./stream-settings-shared";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -33,19 +33,28 @@ export function useBrbHoldPolling(
 	}, [active, refresh]);
 }
 
+const TOP_EDGES: Edge[] = ["top"];
+const HINGED_EDGES: Edge[] = ["top", "left", "right"];
+
 export function BrbHoldBanner({
 	busy,
+	hinged,
 	onEnd,
 	providers,
 }: {
 	busy: boolean;
+	hinged: boolean;
 	onEnd: () => void;
 	providers: DirectProvider[];
 }) {
 	if (providers.length === 0) return null;
 
 	return (
-		<SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.layer}>
+		<SafeAreaView
+			edges={hinged ? HINGED_EDGES : TOP_EDGES}
+			pointerEvents="box-none"
+			style={styles.layer}
+		>
 			<View style={styles.banner}>
 				<View style={styles.copy}>
 					<Text style={styles.title}>Your BRB card is live</Text>

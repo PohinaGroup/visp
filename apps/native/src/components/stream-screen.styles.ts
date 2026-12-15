@@ -189,6 +189,7 @@ export const streamScreenStyles = StyleSheet.create({
 		justifyContent: "center",
 		width: 56,
 	},
+	roundButtonSpacer: { height: 56, width: 56 },
 	roundButtonIcon: { color: "white", fontSize: 22, lineHeight: 24 },
 	micButtonText: { color: "white", fontSize: 10, fontWeight: "800" },
 	mutedButton: { backgroundColor: "rgba(191,38,55,0.9)" },

@@ -10,14 +10,19 @@ import Animated, {
 	FadeOutUp,
 	LinearTransition,
 } from "react-native-reanimated";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import { visibleAlerts } from "../lib/chat-model";
 import { useChatFadeClock } from "../lib/use-chat-fade-clock";
 
+const TOP_EDGES: Edge[] = ["top"];
+const HINGED_EDGES: Edge[] = ["top", "left", "right"];
+
 export function AlertBanner({
 	alerts,
+	hinged,
 }: {
 	alerts: Array<ChatAlert & { receivedAt: number }>;
+	hinged: boolean;
 }) {
 	const newestReceivedAt = alerts.at(-1)?.receivedAt ?? 0;
 	const now = useChatFadeClock(true, true, newestReceivedAt);
@@ -25,7 +30,11 @@ export function AlertBanner({
 	if (visible.length === 0) return null;
 
 	return (
-		<SafeAreaView edges={["top"]} pointerEvents="none" style={styles.layer}>
+		<SafeAreaView
+			edges={hinged ? HINGED_EDGES : TOP_EDGES}
+			pointerEvents="none"
+			style={styles.layer}
+		>
 			{visible.map((alert) => (
 				<Animated.View
 					accessibilityLabel={alertText(alert)}
