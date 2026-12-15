@@ -448,6 +448,9 @@ final class VispSrtView: ExpoView {
       })
       await mixer.startRunning()
       self.mixer = mixer
+      if hinged {
+        applyVideoOrientationIfNeeded()
+      }
       syncAudioInputLoop()
       preview.resetPreviewTiming()
       await applyChatBitmap()

@@ -1,5 +1,8 @@
 import * as ScreenOrientation from "expo-screen-orientation";
-import type { VispSrtViewRef } from "../../modules/visp-srt";
+import type {
+	CaptureOrientation,
+	VispSrtViewRef,
+} from "../../modules/visp-srt";
 
 export const isLandscapeOrientation = (
 	orientation: ScreenOrientation.Orientation,
@@ -70,6 +73,17 @@ export function captureOrientationLock(
 }
 
 /**
+ * What the go-live lock did: `locked` is whether a lock was sent, `from` the
+ * capture orientation it was locked from. `from` is set only when a hinge
+ * device locked from the camera, and is what the stop restores from. Undefined
+ * for every other path (no hinge, the fallback, a refused lock).
+ */
+export type GoLiveLock = {
+	from: CaptureOrientation | undefined;
+	locked: boolean;
+};
+
+/**
  * The go-live lock. On a hinge device the open inner display is turned 90
  * degrees against the phone's body, so its interface orientation is not how the
  * cameras are held: lock to the stream's capture orientation instead, so the
@@ -80,22 +94,65 @@ export function captureOrientationLock(
 export async function lockGoLiveOrientation(
 	hinged: boolean,
 	camera: Pick<VispSrtViewRef, "getCaptureOrientation"> | null | undefined,
-): Promise<boolean> {
+): Promise<GoLiveLock> {
 	if (hinged) {
+		let captured: CaptureOrientation | undefined;
 		let lock: ScreenOrientation.OrientationLock | undefined;
 		try {
-			lock = captureOrientationLock(await camera?.getCaptureOrientation?.());
+			const value = await camera?.getCaptureOrientation?.();
+			lock = captureOrientationLock(value);
+			if (lock !== undefined) captured = value as CaptureOrientation;
 		} catch {
 			lock = undefined;
 		}
 		if (lock !== undefined) {
 			try {
 				await ScreenOrientation.lockAsync(lock);
-				return true;
+				return { from: captured, locked: true };
 			} catch {
-				return false;
+				return { from: undefined, locked: false };
 			}
 		}
 	}
-	return lockCurrentOrientation();
+	return { from: undefined, locked: await lockCurrentOrientation() };
+}
+
+/**
+ * The general lock a stop restores, from the capture orientation the go-live
+ * lock was taken from: either portrait is PORTRAIT_UP, either landscape is
+ * LANDSCAPE. Undefined when nothing was remembered.
+ */
+export function stopRestoreLock(
+	remembered: CaptureOrientation | undefined,
+): ScreenOrientation.OrientationLock | undefined {
+	switch (remembered) {
+		case "portrait":
+		case "portraitUpsideDown":
+			return ScreenOrientation.OrientationLock.PORTRAIT_UP;
+		case "landscapeLeft":
+		case "landscapeRight":
+			return ScreenOrientation.OrientationLock.LANDSCAPE;
+		default:
+			return undefined;
+	}
+}
+
+/**
+ * The stop (and failed go-live) lock. On a hinge device the interface
+ * orientation read by restoreGeneralOrientationLock() is the inner display's,
+ * 90 degrees off the body, so restore from the orientation the go-live lock was
+ * taken from instead, with no native read. With nothing remembered this is
+ * restoreGeneralOrientationLock(). Never throws.
+ */
+export async function restoreOrientationLockAfterStop(
+	remembered: CaptureOrientation | undefined,
+): Promise<boolean> {
+	const lock = stopRestoreLock(remembered);
+	if (lock === undefined) return restoreGeneralOrientationLock();
+	try {
+		await ScreenOrientation.lockAsync(lock);
+		return true;
+	} catch {
+		return false;
+	}
 }

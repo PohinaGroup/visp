@@ -46,4 +46,23 @@ describe("effectiveOutputShape", () => {
 		expect(effectiveOutputShape("landscape", "panes")).toBe("landscape");
 		expect(effectiveOutputShape("auto", "panes")).toBe("auto");
 	});
+
+	test("a session's shape wins in every layout, so the label and the prop match the stream", () => {
+		for (const layout of ["panes", "overlay", "pocket"] as const) {
+			expect(effectiveOutputShape("landscape", layout, "auto")).toBe("auto");
+			expect(effectiveOutputShape("auto", layout, "landscape")).toBe(
+				"landscape",
+			);
+			expect(effectiveOutputShape("auto", layout, "portrait")).toBe("portrait");
+		}
+	});
+
+	test("with no session the shape follows the layout, as before", () => {
+		expect(effectiveOutputShape("landscape", "overlay", undefined)).toBe(
+			"auto",
+		);
+		expect(effectiveOutputShape("landscape", "panes", undefined)).toBe(
+			"landscape",
+		);
+	});
 });

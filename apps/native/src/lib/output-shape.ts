@@ -38,14 +38,20 @@ export function outputShapeAccessibilityLabel(shape: OutputShape): string {
 }
 
 /**
- * The shape sent to the camera view: the chosen one in the panes layout, the
- * only place its button shows, else "auto", so no shape is in force without a
- * button to see or change it. Takes the layout pick, not whether the deck is
- * drawn yet, so the shape does not flip for a moment after each unfold.
+ * The shape sent to the camera view and shown on the deck. While a session is
+ * active it is the shape the session started with (`sessionShape`), in every
+ * layout: the native view locks the shape at start, so the label must keep
+ * telling what the stream is, across folds and unfolds. With no session it is
+ * the chosen shape in the panes layout, the only place its button shows, else
+ * "auto", so no shape is in force without a button to see or change it. Takes
+ * the layout pick, not whether the deck is drawn yet, so the shape does not
+ * flip for a moment after each unfold.
  */
 export function effectiveOutputShape(
 	chosen: OutputShape,
 	layout: StreamLayout,
+	sessionShape?: OutputShape,
 ): OutputShape {
+	if (sessionShape !== undefined) return sessionShape;
 	return layout === "panes" ? chosen : "auto";
 }

@@ -19,6 +19,7 @@ import type {
 	AudioLevelEvent,
 	BondingMode,
 	CameraCapability,
+	CaptureOrientation,
 	StreamState,
 	StreamStateEvent,
 	VideoConfiguration,
@@ -95,7 +96,7 @@ import { obsControlEnabled } from "../lib/obs-control-enabled";
 import {
 	isLandscapeOrientation,
 	lockGoLiveOrientation,
-	restoreGeneralOrientationLock,
+	restoreOrientationLockAfterStop,
 } from "../lib/orientation-lock";
 import {
 	effectiveOutputShape,
@@ -315,6 +316,12 @@ export default function Index() {
 	const pocketView = pickPocketView(layout, pocketExpanded);
 	// The open Duo's stream shape. Kept across folds; sent only in the panes.
 	const [outputShape, setOutputShape] = useState<OutputShape>("auto");
+	// The shape the session started with: what the native view locked at start
+	// and what the deck labels, in every layout, until the session ends.
+	const [sessionShape, setSessionShape] = useState<OutputShape>();
+	const sawSession = useRef(false);
+	// The capture orientation the go-live lock was taken from, for the stop.
+	const goLiveLockedFrom = useRef<CaptureOrientation | undefined>(undefined);
 	const [preflighting, setPreflighting] = useState(false);
 	const [reconnectAttempt, setReconnectAttempt] = useState<number>();
 	const [reconnectStartedAt, setReconnectStartedAt] = useState<number>();
@@ -661,6 +668,12 @@ export default function Index() {
 	const onStateChangeRaw = useCallback(
 		({ nativeEvent }: { nativeEvent: StreamStateEvent }) => {
 			setState(nativeEvent.state);
+			if (isStreamSession(nativeEvent.state)) {
+				sawSession.current = true;
+			} else if (sawSession.current) {
+				sawSession.current = false;
+				setSessionShape(undefined);
+			}
 			setErrorCode(nativeEvent.code);
 			setReconnectAttempt(
 				nativeEvent.state === "reconnecting" ? nativeEvent.attempt : undefined,
@@ -817,7 +830,9 @@ export default function Index() {
 				if (choice === "cancel") return;
 				setToast(undefined);
 				await cameraRef.current?.stop();
-				await restoreGeneralOrientationLock();
+				await restoreOrientationLockAfterStop(goLiveLockedFrom.current);
+				goLiveLockedFrom.current = undefined;
+				setSessionShape(undefined);
 				if (choice === "end" && holdPossible && publishPathId) {
 					await endBrb(publishPathId);
 				}
@@ -879,7 +894,10 @@ export default function Index() {
 						await lowLatencyStreamUrl(streamUrl, publishPath?.relay.pingUrl)
 					).url;
 				}
-				await lockGoLiveOrientation(hinged, cameraRef.current);
+				setSessionShape(effectiveOutputShape(outputShape, layout));
+				goLiveLockedFrom.current = (
+					await lockGoLiveOrientation(hinged, cameraRef.current)
+				).from;
 				restoreOrientationOnFailure = true;
 				await cameraRef.current?.start(startUrl);
 				restoreOrientationOnFailure = false;
@@ -889,7 +907,11 @@ export default function Index() {
 			}
 		} catch (error) {
 			if (restoreOrientationOnFailure) {
-				await restoreGeneralOrientationLock();
+				await restoreOrientationLockAfterStop(goLiveLockedFrom.current);
+				goLiveLockedFrom.current = undefined;
+			}
+			if (restoreOrientationOnFailure || !isStreamSession(state)) {
+				setSessionShape(undefined);
 			}
 			showToast(
 				error instanceof Error
@@ -908,7 +930,9 @@ export default function Index() {
 		effectiveBondingMode,
 		endBrb,
 		hinged,
+		layout,
 		lowLatency,
+		outputShape,
 		publishPath?.relay.pingUrl,
 		publishPathId,
 		refreshDirectOutputs,
@@ -1379,7 +1403,7 @@ export default function Index() {
 		onToggleOrientation: () => void toggleOrientation(),
 		onToggleStream: () => void toggleStream(),
 		orientationButtonHidden,
-		outputShape,
+		outputShape: sessionShape ?? outputShape,
 		qualityFallbackRecommended,
 		reconnectStartedAt,
 		selectedZoom,
@@ -1459,7 +1483,7 @@ export default function Index() {
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
-				outputShape={effectiveOutputShape(outputShape, layout)}
+				outputShape={effectiveOutputShape(outputShape, layout, sessionShape)}
 				previewFit={cameraFrame !== null}
 				ref={attachCamera}
 				style={

@@ -25,6 +25,19 @@ describe("pickStreamLayout", () => {
 		).toBe("overlay");
 	});
 
+	test("a device without a hinge gets the overlay in a wide window with an open status, in or out of a session", () => {
+		for (const inSession of [false, true]) {
+			expect(
+				pickStreamLayout({
+					hinged: false,
+					hingeStatus: "fullyOpen",
+					windowWidth: OPEN,
+					inSession,
+				}),
+			).toBe("overlay");
+		}
+	});
+
 	test("open and half-open get panes in landscape and portrait", () => {
 		for (const windowWidth of [OPEN, OPEN_PORTRAIT]) {
 			for (const hingeStatus of ["fullyOpen", "partiallyOpen"] as const) {
