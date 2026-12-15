@@ -18,8 +18,9 @@ import {
 	supportsImageStabilization,
 } from "../lib/camera-settings";
 import { IS_WEB } from "../lib/platform";
+import type { ObsControl } from "../lib/use-obs-control";
 import { LinkStatsHud } from "./link-stats-hud";
-import { ObsControls, type ObsStatus } from "./obs-control-button";
+import { ObsControls } from "./obs-control-button";
 import { streamScreenStyles as styles } from "./stream-screen.styles";
 import { ZoomButton } from "./zoom-button";
 
@@ -73,7 +74,7 @@ export function StreamCameraControls({
 	onSelectZoom,
 	onSetExposureBias,
 	onToggleFocusExposureLock,
-	onSetObsStatus,
+	obsControl,
 	onToggleMute,
 	onToggleOrientation,
 	onToggleStream,
@@ -81,7 +82,6 @@ export function StreamCameraControls({
 	qualityFallbackRecommended,
 	reconnectStartedAt,
 	selectedZoom,
-	showToast,
 	signedIn,
 	state,
 	streaming,
@@ -122,7 +122,7 @@ export function StreamCameraControls({
 	onSelectZoom: (level: number) => void;
 	onSetExposureBias: (bias: number) => void;
 	onToggleFocusExposureLock: () => void;
-	onSetObsStatus: (status: ObsStatus | undefined) => void;
+	obsControl: ObsControl;
 	onToggleMute: () => void;
 	onToggleOrientation: () => void;
 	onToggleStream: () => void;
@@ -131,7 +131,6 @@ export function StreamCameraControls({
 	qualityFallbackRecommended: boolean;
 	reconnectStartedAt?: number;
 	selectedZoom: number;
-	showToast: (text: string, spinning?: boolean) => void;
 	signedIn: boolean;
 	state: StreamState;
 	streaming: boolean;
@@ -459,9 +458,7 @@ export function StreamCameraControls({
 							</Pressable>
 						) : null}
 					</View>
-					{signedIn ? (
-						<ObsControls onError={showToast} onStatusChange={onSetObsStatus} />
-					) : null}
+					{signedIn ? <ObsControls control={obsControl} /> : null}
 					{streamUrl ? null : (
 						<View style={styles.urlActions}>
 							<Pressable accessibilityRole="button" onPress={onEditUrl}>

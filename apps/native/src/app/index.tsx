@@ -36,7 +36,6 @@ import {
 } from "../components/direct-viewer-overlay";
 import { EmbeddedChatOverlayBridge } from "../components/embedded-chat-overlay-bridge";
 import { FloatingChatLayer } from "../components/floating-chat-layer";
-import type { ObsStatus } from "../components/obs-control-button";
 import { StreamCameraControls } from "../components/stream-camera-controls";
 import { StreamInfoSheet } from "../components/stream-info-sheet";
 import { streamScreenStyles as styles } from "../components/stream-screen.styles";
@@ -79,6 +78,7 @@ import { useHingeDevice } from "../lib/hinge";
 import { showOrientationButton } from "../lib/hinge-state";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
+import { obsControlEnabled } from "../lib/obs-control-enabled";
 import {
 	isLandscapeOrientation,
 	lockCurrentOrientation,
@@ -99,6 +99,7 @@ import {
 import { useAfterMount } from "../lib/use-after-mount";
 import { useFirstLiveTracking } from "../lib/use-first-live-tracking";
 import { useLinkStatsReporter } from "../lib/use-link-stats-reporter";
+import { useObsControl } from "../lib/use-obs-control";
 import { useStreamAccount } from "../lib/use-stream-account";
 import { useStreamSettingsModel } from "../lib/use-stream-settings-model";
 import { useStreamSpeechFeatures } from "../lib/use-stream-speech-features";
@@ -247,7 +248,6 @@ export default function Index() {
 	const [imageStabilizationEnabled, setImageStabilizationEnabled] =
 		useState<boolean>();
 	const [message, setMessage] = useState<string>();
-	const [obsStatus, setObsStatus] = useState<ObsStatus>();
 	const [liveStartedAt, setLiveStartedAt] = useState<number>();
 	const [previewing, setPreviewing] = useState(false);
 	// A manual-URL user is never routed back to the sign-in screen on its own:
@@ -272,11 +272,6 @@ export default function Index() {
 		if (!spinning) {
 			toastTimer.current = setTimeout(() => setToast(undefined), 2500);
 		}
-	}, []);
-	const onSetObsStatus = useCallback((next: ObsStatus | undefined) => {
-		setObsStatus((current) =>
-			JSON.stringify(current) === JSON.stringify(next) ? current : next,
-		);
 	}, []);
 	const streamAccount = useStreamAccount({
 		sessionPending,
@@ -444,13 +439,31 @@ export default function Index() {
 		[directProviders, viewerCounts],
 	);
 
+	// Above every early return and layout: the OBS poll, scene sheet and Watch
+	// command listener must outlive the control tree. `enabled` is the condition
+	// under which that tree rendered ObsControls.
+	const obsControl = useObsControl({
+		enabled: obsControlEnabled({
+			awaitingAutoProvision,
+			bondingModeReady: bondingMode !== undefined,
+			editing,
+			imageStabilizationReady: imageStabilizationEnabled !== undefined,
+			previewing,
+			provisioning,
+			sessionPending,
+			signedIn: Boolean(session),
+			streamUrl,
+		}),
+		onError: showToast,
+	});
+
 	useWatchSnapshotSync({
 		audioTier,
 		configuration,
 		liveStartedAt,
 		message,
 		messages: liveChat.recentMessages,
-		obs: session ? obsStatus : undefined,
+		obs: session ? obsControl.status : undefined,
 		reconnectAttempt,
 		state,
 		statuses: liveChat.statuses,
@@ -1306,6 +1319,7 @@ export default function Index() {
 				linkStats={linkStats}
 				linkStatsFresh={linkStatsFresh}
 				message={message}
+				obsControl={obsControl}
 				onEditUrl={() => {
 					setDraft("");
 					setEditing(true);
@@ -1318,7 +1332,6 @@ export default function Index() {
 				onSelectZoom={(level) => void selectZoom(level)}
 				onSetExposureBias={(bias) => void setCameraExposureBias(bias)}
 				onToggleFocusExposureLock={() => void toggleFocusExposureLock()}
-				onSetObsStatus={onSetObsStatus}
 				onToggleMute={() => void toggleMute()}
 				onToggleOrientation={() => void toggleOrientation()}
 				onToggleStream={() => void toggleStream()}
@@ -1326,7 +1339,6 @@ export default function Index() {
 				qualityFallbackRecommended={qualityFallbackRecommended}
 				reconnectStartedAt={reconnectStartedAt}
 				selectedZoom={selectedZoom}
-				showToast={showToast}
 				signedIn={Boolean(session)}
 				state={state}
 				streaming={streaming}
