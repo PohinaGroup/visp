@@ -69,6 +69,7 @@ export function StreamDeck({
 	message,
 	obsControl,
 	onEditUrl,
+	onCycleOutputShape,
 	onExitPreview,
 	onFlipCamera,
 	onOpenInfo,
@@ -77,6 +78,7 @@ export function StreamDeck({
 	onToggleFocusExposureLock,
 	onToggleMute,
 	onToggleStream,
+	outputShape,
 	qualityFallbackRecommended,
 	reconnectStartedAt,
 	signedIn,
@@ -160,6 +162,7 @@ export function StreamDeck({
 						focusExposureLocked={focusExposureLocked}
 						onSetExposureBias={onSetExposureBias}
 						onToggleFocusExposureLock={onToggleFocusExposureLock}
+						shape={{ onCycle: onCycleOutputShape, value: outputShape }}
 					/>
 				) : null}
 			</ScrollView>

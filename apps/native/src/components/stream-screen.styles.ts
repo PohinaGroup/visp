@@ -40,6 +40,7 @@ export const streamScreenStyles = StyleSheet.create({
 		right: 0,
 		top: 0,
 	},
+	exposureButtons: { flexDirection: "row", gap: 8 },
 	exposureControls: { alignItems: "center", gap: 6, width: 220 },
 	exposureLabel: { color: "rgba(255,255,255,0.72)", fontSize: 11 },
 	focusLockButton: {

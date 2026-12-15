@@ -67,6 +67,10 @@ final class VispSrtModule: Module {
         view.previewFit = value
       }
 
+      Prop("outputShape") { (view: VispSrtView, value: String?) in
+        view.outputShape = value.flatMap(OutputShape.init(rawValue:)) ?? .auto
+      }
+
       Events("onStateChange", "onAudioLevel", "onStats")
 
       AsyncFunction("configure") { (

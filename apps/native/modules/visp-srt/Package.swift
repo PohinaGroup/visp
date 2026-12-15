@@ -19,6 +19,7 @@ let package = Package(
       ],
       sources: [
         "OutputOrientationPolicy.swift",
+        "OutputShapePolicy.swift",
         "PreviewFramePolicy.swift",
         "PreviewPointPolicy.swift",
         "RetryPolicy.swift",

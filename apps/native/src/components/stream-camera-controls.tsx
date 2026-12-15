@@ -17,6 +17,11 @@ import {
 	formatLabel,
 	supportsImageStabilization,
 } from "../lib/camera-settings";
+import {
+	type OutputShape,
+	outputShapeAccessibilityLabel,
+	outputShapeLabel,
+} from "../lib/output-shape";
 import { IS_WEB } from "../lib/platform";
 import type { ObsControl } from "../lib/use-obs-control";
 import { LinkStatsHud } from "./link-stats-hud";
@@ -81,8 +86,12 @@ export type StreamCameraControlsProps = {
 	onToggleMute: () => void;
 	onToggleOrientation: () => void;
 	onToggleStream: () => void;
+	/** Steps the open Duo's stream shape; only the deck shows the button. */
+	onCycleOutputShape: () => void;
 	/** Keeps the button's slot but drops the button, so Go Live does not move. */
 	orientationButtonHidden?: boolean;
+	/** The stream shape chosen for the open Duo (the deck's button). */
+	outputShape: OutputShape;
 	qualityFallbackRecommended: boolean;
 	reconnectStartedAt?: number;
 	selectedZoom: number;
@@ -358,28 +367,51 @@ export function ExposureControls({
 	focusExposureLocked,
 	onSetExposureBias,
 	onToggleFocusExposureLock,
+	shape,
 }: Pick<
 	StreamCameraControlsProps,
 	| "exposureBias"
 	| "focusExposureLocked"
 	| "onSetExposureBias"
 	| "onToggleFocusExposureLock"
-> & { deck?: boolean }) {
+> & {
+	deck?: boolean;
+	/** The deck's stream-shape button beside the lock; the overlay passes none. */
+	shape?: { onCycle: () => void; value: OutputShape };
+}) {
+	const pillStyle = deck
+		? [styles.focusLockButton, styles.deckSurface]
+		: styles.focusLockButton;
+	const lockButton = (
+		<Pressable
+			accessibilityRole="button"
+			onPress={onToggleFocusExposureLock}
+			style={pillStyle}
+		>
+			<Text style={styles.focusLockText}>
+				{focusExposureLocked ? "AE/AF LOCK" : "LOCK AE/AF"}
+			</Text>
+		</Pressable>
+	);
 	return (
 		<View style={styles.exposureControls}>
-			<Pressable
-				accessibilityRole="button"
-				onPress={onToggleFocusExposureLock}
-				style={
-					deck
-						? [styles.focusLockButton, styles.deckSurface]
-						: styles.focusLockButton
-				}
-			>
-				<Text style={styles.focusLockText}>
-					{focusExposureLocked ? "AE/AF LOCK" : "LOCK AE/AF"}
-				</Text>
-			</Pressable>
+			{shape ? (
+				<View style={styles.exposureButtons}>
+					{lockButton}
+					<Pressable
+						accessibilityLabel={outputShapeAccessibilityLabel(shape.value)}
+						accessibilityRole="button"
+						onPress={shape.onCycle}
+						style={pillStyle}
+					>
+						<Text style={styles.focusLockText}>
+							{outputShapeLabel(shape.value)}
+						</Text>
+					</Pressable>
+				</View>
+			) : (
+				lockButton
+			)}
 			<UI.Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
 				<UI.Slider
 					max={3}

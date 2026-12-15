@@ -200,6 +200,18 @@ final class VispSrtView: ExpoView {
     }
   }
 
+  /// The stream shape picked on an open hinge device. Ignored without a hinge
+  /// (see OutputShapePolicy). A change while live waits for stop(); a change
+  /// while idle only re-sizes the mixer screen and never touches the camera.
+  var outputShape: OutputShape = .auto {
+    didSet {
+      guard outputShape != oldValue, lockedShape == nil else { return }
+      Task { @MainActor [weak self] in
+        await self?.syncVideoMixerPipeline()
+      }
+    }
+  }
+
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?
   private var backgroundCameraAccessEnabled = false
@@ -221,6 +233,10 @@ final class VispSrtView: ExpoView {
   private var lastLinkDegraded: Bool?
   private var lockedOrientation: AVCaptureVideoOrientation?
   private var lastAppliedOrientation: AVCaptureVideoOrientation?
+  /// Set with lockedOrientation in start() and cleared with it in stop(): the
+  /// shape and hinge state of the live stream, so its size cannot move.
+  private var lockedShape: OutputShape?
+  private var lockedHinged = false
   private var mixer: MediaMixer?
   private var chatBitmap: CGImage?
   private var chatCorner = "bottom-left"
@@ -537,34 +553,64 @@ final class VispSrtView: ExpoView {
     await liveCaptions.stop()
   }
 
-  private func activeScreenSize() -> CGSize {
-    let config = configuration
-    let width = config?.width ?? 1920
-    let height = config?.height ?? 1080
+  /// The orientation, shape and hinge state the mixer screen is sized for.
+  /// While live all three are the ones locked in start().
+  private func activeScreenShape() -> (orientation: OutputOrientation, shape: OutputShape, hinged: Bool) {
     let orientation = lockedOrientation ?? lastAppliedOrientation ?? currentOrientation()
-    let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
-    return landscape
-      ? CGSize(width: width, height: height)
-      : CGSize(width: height, height: width)
+    return (
+      Self.outputOrientation(from: orientation),
+      lockedShape ?? outputShape,
+      lockedShape != nil ? lockedHinged : hinged
+    )
+  }
+
+  /// The size of the mixer screen, and of the encoder (openConnection uses it too).
+  private func activeScreenSize() -> CGSize {
+    let active = activeScreenShape()
+    let size = OutputShapePolicy.screenSize(
+      width: configuration?.width ?? 1920,
+      height: configuration?.height ?? 1080,
+      orientation: active.orientation,
+      shape: active.shape,
+      hinged: active.hinged
+    )
+    return CGSize(width: size.width, height: size.height)
   }
 
   private func syncVideoMixerPipeline() async {
     guard let mixer else { return }
     let hasOverlays =
       chatBitmap != nil || captionsBitmap != nil || (watermarkVisible && Self.watermarkBitmap != nil)
+    let active = activeScreenShape()
+    // ponytail: the crop is taken at the capture resolution, so a 16:9 stream
+    // from the book pose is the middle 1080x608 of a 1080x1920 frame, enlarged.
+    // Capturing at 4K while a crop is active would keep full resolution.
+    let cropsCapture = OutputShapePolicy.cropsCapture(
+      orientation: active.orientation,
+      shape: active.shape,
+      hinged: active.hinged
+    )
+    // Passthrough would send the uncropped camera frame.
+    let offscreen = hasOverlays || cropsCapture
     let targetSize = activeScreenSize()
     let screen = await mixer.screen
     await Task { @ScreenActor in
       if !screen.isGPURendererEnabled {
         screen.isGPURendererEnabled = true
       }
+      // Set once and never toggled: when the screen and the camera frame have
+      // the same shape, fill draws exactly what fit draws; when they differ,
+      // fill is the centre crop.
+      if screen.videoTrackGravity != .resizeAspectFill {
+        screen.videoTrackGravity = .resizeAspectFill
+      }
       if screen.size != targetSize {
         screen.size = targetSize
       }
     }.value
-    if videoMixerOffscreen != hasOverlays {
-      videoMixerOffscreen = hasOverlays
-      await mixer.setVideoMixerSettings(.init(mode: hasOverlays ? .offscreen : .passthrough))
+    if videoMixerOffscreen != offscreen {
+      videoMixerOffscreen = offscreen
+      await mixer.setVideoMixerSettings(.init(mode: offscreen ? .offscreen : .passthrough))
     }
   }
 
@@ -1298,6 +1344,8 @@ final class VispSrtView: ExpoView {
     desiredURL = url
     retryPolicy.reset()
     lockedOrientation = currentOrientation()
+    lockedShape = outputShape
+    lockedHinged = hinged
     if let mixer, let lockedOrientation {
       lastAppliedOrientation = lockedOrientation
       await mixer.setVideoOrientation(lockedOrientation)
@@ -1334,6 +1382,7 @@ final class VispSrtView: ExpoView {
     UIApplication.shared.isIdleTimerDisabled = false
     desiredURL = nil
     lockedOrientation = nil
+    lockedShape = nil
     if let mixer {
       let orientation = currentOrientation()
       lastAppliedOrientation = orientation
@@ -1358,12 +1407,9 @@ final class VispSrtView: ExpoView {
     self.connection = connection
     self.stream = stream
 
-    let orientation = lockedOrientation ?? currentOrientation()
-    let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
     let configuration = try resolvedConfiguration()
-    let size = landscape
-      ? CGSize(width: configuration.width, height: configuration.height)
-      : CGSize(width: configuration.height, height: configuration.width)
+    // The mixer screen's size, so the encoded stream is exactly what it draws.
+    let size = activeScreenSize()
 
     do {
       try await stream.setVideoSettings(

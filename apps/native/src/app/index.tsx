@@ -93,6 +93,11 @@ import {
 	lockCurrentOrientation,
 	restoreGeneralOrientationLock,
 } from "../lib/orientation-lock";
+import {
+	effectiveOutputShape,
+	nextOutputShape,
+	type OutputShape,
+} from "../lib/output-shape";
 import { keepPaneSize, pictureFrame } from "../lib/picture-frame";
 import { IS_WEB } from "../lib/platform";
 import { pickStreamControls, pickStreamLayout } from "../lib/stream-layout";
@@ -294,6 +299,8 @@ export default function Index() {
 	const [selectedZoom, setSelectedZoom] = useState(1);
 	const [signingIn, setSigningIn] = useState<SignInProvider>();
 	const [state, setState] = useState<StreamState>("idle");
+	// The open Duo's stream shape. Kept across folds; sent only while open.
+	const [outputShape, setOutputShape] = useState<OutputShape>("auto");
 	const [preflighting, setPreflighting] = useState(false);
 	const [reconnectAttempt, setReconnectAttempt] = useState<number>();
 	const [reconnectStartedAt, setReconnectStartedAt] = useState<number>();
@@ -915,6 +922,14 @@ export default function Index() {
 		}
 	}, [showToast, state]);
 
+	const cycleOutputShape = useCallback(() => {
+		if (isStreamSession(state)) {
+			showToast("You cannot change orientation during stream");
+			return;
+		}
+		setOutputShape(nextOutputShape);
+	}, [showToast, state]);
+
 	const applyConfiguration = useCallback(
 		async (next: VideoConfiguration) => {
 			const previous = configuration;
@@ -1336,6 +1351,7 @@ export default function Index() {
 			setDraft("");
 			setEditing(true);
 		},
+		onCycleOutputShape: cycleOutputShape,
 		onExitPreview: () => setPreviewing(false),
 		onFocusAt: (x, y) => void focusAt(x, y),
 		onFlipCamera: flipCamera,
@@ -1348,6 +1364,7 @@ export default function Index() {
 		onToggleOrientation: () => void toggleOrientation(),
 		onToggleStream: () => void toggleStream(),
 		orientationButtonHidden,
+		outputShape,
 		qualityFallbackRecommended,
 		reconnectStartedAt,
 		selectedZoom,
@@ -1427,6 +1444,7 @@ export default function Index() {
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
+				outputShape={effectiveOutputShape(outputShape, orientationButtonHidden)}
 				previewFit={cameraFrame !== null}
 				ref={attachCamera}
 				style={
