@@ -159,5 +159,10 @@ export type VispSrtViewProps = {
 	onAudioLevel?: (event: { nativeEvent: AudioLevelEvent }) => void;
 	onStateChange?: (event: { nativeEvent: StreamStateEvent }) => void;
 	onStats?: (event: { nativeEvent: StreamStatsEvent }) => void;
+	/**
+	 * iOS. True letterboxes the preview (aspect fit), false or absent fills the
+	 * view (aspect fill). Display only; a tap-to-focus point follows it.
+	 */
+	previewFit?: boolean;
 	style?: StyleProp<ViewStyle>;
 };

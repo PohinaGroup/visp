@@ -63,6 +63,10 @@ final class VispSrtModule: Module {
         view.hinged = value
       }
 
+      Prop("previewFit") { (view: VispSrtView, value: Bool) in
+        view.previewFit = value
+      }
+
       Events("onStateChange", "onAudioLevel", "onStats")
 
       AsyncFunction("configure") { (

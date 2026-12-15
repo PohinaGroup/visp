@@ -20,6 +20,7 @@ let package = Package(
       sources: [
         "OutputOrientationPolicy.swift",
         "PreviewFramePolicy.swift",
+        "PreviewPointPolicy.swift",
         "RetryPolicy.swift",
         "StreamState.swift",
         "WatchSnapshot.swift",

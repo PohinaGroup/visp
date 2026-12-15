@@ -188,6 +188,16 @@ final class VispSrtView: ExpoView {
     }
   }
 
+  /// True letterboxes the preview (aspect fit) for the open Duo's picture
+  /// pane. Display only: capture and the encoded picture are untouched.
+  var previewFit = false {
+    didSet {
+      guard previewFit != oldValue else { return }
+      preview.videoGravity = previewFit ? .resizeAspect : .resizeAspectFill
+      preview.setNeedsDisplay()
+    }
+  }
+
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?
   private var backgroundCameraAccessEnabled = false
@@ -1171,7 +1181,13 @@ final class VispSrtView: ExpoView {
     }
     try device.lockForConfiguration()
     defer { device.unlockForConfiguration() }
-    let point = CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))
+    let mapped = PreviewPointPolicy.picturePoint(
+      viewPoint: CGPoint(x: x, y: y),
+      viewSize: bounds.size,
+      pictureSize: activeScreenSize(),
+      fit: previewFit
+    )
+    let point = CGPoint(x: min(1, max(0, mapped.x)), y: min(1, max(0, mapped.y)))
     if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
     if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
     if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
