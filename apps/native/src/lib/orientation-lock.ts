@@ -1,13 +1,18 @@
 import * as ScreenOrientation from "expo-screen-orientation";
 
-const isLandscapeOrientation = (orientation: ScreenOrientation.Orientation) =>
+export const isLandscapeOrientation = (
+	orientation: ScreenOrientation.Orientation,
+) =>
 	orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
 	orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
 
 /**
  * The system can refuse an interface lock (a foldable mid-fold, a scene that
  * is not active). Neither function throws: go-live and stop must not depend on
- * the lock succeeding. They resolve `false` when the system said no.
+ * the lock succeeding. `true` means the request was sent, not that the
+ * interface rotated: on SDK 58 a system refusal still resolves `true` (finding
+ * F3). `false` only covers a rejected call (invalid or unsupported mask, module
+ * error).
  */
 export async function lockCurrentOrientation(): Promise<boolean> {
 	try {

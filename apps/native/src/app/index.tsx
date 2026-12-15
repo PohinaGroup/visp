@@ -76,9 +76,11 @@ import {
 	resolvePublishPathId,
 } from "../lib/configure-video-capture";
 import { useHingeDevice } from "../lib/hinge";
+import { showOrientationButton } from "../lib/hinge-state";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
 import {
+	isLandscapeOrientation,
 	lockCurrentOrientation,
 	restoreGeneralOrientationLock,
 } from "../lib/orientation-lock";
@@ -105,10 +107,6 @@ import { useWatermark } from "../lib/use-watermark";
 
 const afterPaint = () =>
 	new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
-const isLandscapeOrientation = (orientation: ScreenOrientation.Orientation) =>
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
 
 type StopChoice = "cancel" | "card" | "end";
 
@@ -216,7 +214,8 @@ function confirmHandover(message: string) {
 
 export default function Index() {
 	const window = useWindowDimensions();
-	const { hinged } = useHingeDevice();
+	const { hinged, status: hingeStatus } = useHingeDevice();
+	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
 	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
@@ -1323,6 +1322,7 @@ export default function Index() {
 				onToggleMute={() => void toggleMute()}
 				onToggleOrientation={() => void toggleOrientation()}
 				onToggleStream={() => void toggleStream()}
+				orientationButtonHidden={orientationButtonHidden}
 				qualityFallbackRecommended={qualityFallbackRecommended}
 				reconnectStartedAt={reconnectStartedAt}
 				selectedZoom={selectedZoom}

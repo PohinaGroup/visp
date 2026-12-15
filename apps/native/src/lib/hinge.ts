@@ -1,5 +1,12 @@
-import { type HingeStatus, useHinge } from "expo-hinge";
+import { addHingeListener, getHinge, type HingeStatus } from "expo-hinge";
+import { useEffect, useState } from "react";
 
+import {
+	type HingeDevice,
+	hingeDeviceFrom,
+	NO_HINGE_DEVICE,
+	watchHinge,
+} from "./hinge-state";
 import { IS_IOS } from "./platform";
 
 export type { HingeStatus };
@@ -8,16 +15,23 @@ export type { HingeStatus };
  * Whether this device has a hinge (iPhone Duo), and its coarse status. The
  * angle is deliberately not exposed: it decides nothing about layout.
  *
- * `useHinge` is called unconditionally to keep the rules of hooks. expo-hinge
- * loads its native module optionally, so on web it returns null and does not
- * throw. Android foldables can report a hinge too, but Duo behaviour is
- * iOS-only, so the result is gated on IS_IOS.
+ * Built on the package's non-hook API so that an angle change with the same
+ * status does not re-render, and so that off iOS nothing from expo-hinge is
+ * called: no listener, and on Android no hinge-angle sensor. Duo behaviour is
+ * iOS-only.
  */
-export function useHingeDevice(): {
-	hinged: boolean;
-	status: HingeStatus | null;
-} {
-	const hinge = useHinge();
-	if (!IS_IOS || !hinge) return { hinged: false, status: null };
-	return { hinged: true, status: hinge.status };
+export function useHingeDevice(): HingeDevice {
+	const [device, setDevice] = useState<HingeDevice>(() =>
+		IS_IOS ? hingeDeviceFrom(getHinge()) : NO_HINGE_DEVICE,
+	);
+	useEffect(
+		() =>
+			watchHinge(
+				IS_IOS,
+				{ addListener: addHingeListener, getHinge },
+				setDevice,
+			),
+		[],
+	);
+	return device;
 }

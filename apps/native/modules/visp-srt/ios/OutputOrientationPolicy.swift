@@ -7,7 +7,8 @@ enum OutputOrientation: Equatable {
 
 enum OutputOrientationPolicy {
   /// Without a hinge the interface orientation wins only while it agrees with
-  /// the view's shape; a landscape-shaped view overrides a portrait interface.
+  /// the view's shape; a landscape-shaped view overrides a portrait interface,
+  /// because after `lockAsync` the layout can update before UIDevice notifications fire.
   /// On a hinge device the view lives in a pane whose shape is unrelated to how
   /// the phone is held, so a known interface orientation always wins.
   static func resolve(

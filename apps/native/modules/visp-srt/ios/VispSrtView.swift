@@ -180,7 +180,13 @@ final class VispSrtView: ExpoView {
   let onStats = EventDispatcher()
 
   /// True on a device with a hinge (iPhone Duo). Gates Duo-only behaviour.
-  var hinged = false
+  var hinged = false {
+    didSet {
+      // Returns early while a stream is live (lockedOrientation is set), so it
+      // can only re-pick the preview orientation.
+      if hinged != oldValue { applyVideoOrientationIfNeeded() }
+    }
+  }
 
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?

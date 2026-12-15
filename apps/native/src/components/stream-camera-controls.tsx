@@ -77,6 +77,7 @@ export function StreamCameraControls({
 	onToggleMute,
 	onToggleOrientation,
 	onToggleStream,
+	orientationButtonHidden = false,
 	qualityFallbackRecommended,
 	reconnectStartedAt,
 	selectedZoom,
@@ -125,6 +126,8 @@ export function StreamCameraControls({
 	onToggleMute: () => void;
 	onToggleOrientation: () => void;
 	onToggleStream: () => void;
+	/** Keeps the button's slot but drops the button, so Go Live does not move. */
+	orientationButtonHidden?: boolean;
 	qualityFallbackRecommended: boolean;
 	reconnectStartedAt?: number;
 	selectedZoom: number;
@@ -435,7 +438,14 @@ export function StreamCameraControls({
 								{streaming ? "Stop" : "Go Live"}
 							</Text>
 						</Pressable>
-						{!IS_WEB ? (
+						{!IS_WEB && orientationButtonHidden ? (
+							<View
+								accessibilityElementsHidden
+								importantForAccessibility="no-hide-descendants"
+								style={styles.roundButtonSpacer}
+							/>
+						) : null}
+						{!IS_WEB && !orientationButtonHidden ? (
 							<Pressable
 								accessibilityLabel="Change orientation"
 								accessibilityRole="button"
