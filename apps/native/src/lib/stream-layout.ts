@@ -10,18 +10,35 @@ import type { PictureFrame } from "./picture-frame";
  */
 export const PANES_MIN_WIDTH = 600;
 
-export type StreamLayout = "overlay" | "panes";
+export type StreamLayout = "overlay" | "pocket" | "panes";
 
+/**
+ * Width and an open hinge pick panes. A closed hinge with a stream session
+ * running picks pocket: the folded outer screen shows the reduced controls.
+ * Folded and idle keeps the overlay, where the streamer sets things up.
+ * Everything else, and every device without a hinge, is the overlay.
+ */
 export function pickStreamLayout(input: {
 	hinged: boolean;
 	hingeStatus: HingeStatus | null;
 	windowWidth: number;
+	inSession: boolean;
 }): StreamLayout {
+	if (!input.hinged) return "overlay";
 	const open =
 		input.hingeStatus === "fullyOpen" || input.hingeStatus === "partiallyOpen";
-	return input.hinged && open && input.windowWidth >= PANES_MIN_WIDTH
-		? "panes"
-		: "overlay";
+	if (open && input.windowWidth >= PANES_MIN_WIDTH) return "panes";
+	if (input.hingeStatus === "closed" && input.inSession) return "pocket";
+	return "overlay";
+}
+
+/** What the folded, live phone shows: the reduced set, or today's overlay with a collapse button. */
+export function pickPocketView(
+	layout: StreamLayout,
+	expanded: boolean,
+): "none" | "pocket" | "expanded" {
+	if (layout !== "pocket") return "none";
+	return expanded ? "expanded" : "pocket";
 }
 
 export type StreamControls = "overlay" | "panes";

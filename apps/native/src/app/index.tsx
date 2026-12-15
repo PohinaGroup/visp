@@ -37,6 +37,10 @@ import {
 import { EmbeddedChatOverlayBridge } from "../components/embedded-chat-overlay-bridge";
 import { FloatingChatLayer } from "../components/floating-chat-layer";
 import {
+	PocketCollapseButton,
+	PocketControls,
+} from "../components/pocket-controls";
+import {
 	StreamCameraControls,
 	type StreamCameraControlsProps,
 } from "../components/stream-camera-controls";
@@ -100,7 +104,11 @@ import {
 } from "../lib/output-shape";
 import { keepPaneSize, pictureFrame } from "../lib/picture-frame";
 import { IS_WEB } from "../lib/platform";
-import { pickStreamControls, pickStreamLayout } from "../lib/stream-layout";
+import {
+	pickPocketView,
+	pickStreamControls,
+	pickStreamLayout,
+} from "../lib/stream-layout";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
 	deleteStreamUrl,
@@ -233,27 +241,6 @@ export default function Index() {
 	const window = useWindowDimensions();
 	const { hinged, status: hingeStatus } = useHingeDevice();
 	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
-	const layout = pickStreamLayout({
-		hinged,
-		hingeStatus,
-		windowWidth: window.width,
-	});
-	const panes = layout === "panes";
-	// The picture pane's size from its own layout. Cleared on leaving the
-	// panes, so a return never starts from a stale frame. A pose change inside
-	// the panes keeps it: the old size shows for a moment and the pane's next
-	// layout event replaces it, where clearing it could leave the overlay up
-	// if that event came before the window size changed.
-	const [picturePaneSize, setPicturePaneSize] = useState<{
-		height: number;
-		width: number;
-	} | null>(null);
-	if (!panes && picturePaneSize) setPicturePaneSize(null);
-	const reportPictureSize = useCallback(
-		(size: { height: number; width: number }) =>
-			setPicturePaneSize((current) => keepPaneSize(current, size)),
-		[],
-	);
 	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
@@ -299,6 +286,33 @@ export default function Index() {
 	const [selectedZoom, setSelectedZoom] = useState(1);
 	const [signingIn, setSigningIn] = useState<SignInProvider>();
 	const [state, setState] = useState<StreamState>("idle");
+	const layout = pickStreamLayout({
+		hinged,
+		hingeStatus,
+		windowWidth: window.width,
+		inSession: isStreamSession(state),
+	});
+	const panes = layout === "panes";
+	// The picture pane's size from its own layout. Cleared on leaving the
+	// panes, so a return never starts from a stale frame. A pose change inside
+	// the panes keeps it: the old size shows for a moment and the pane's next
+	// layout event replaces it, where clearing it could leave the overlay up
+	// if that event came before the window size changed.
+	const [picturePaneSize, setPicturePaneSize] = useState<{
+		height: number;
+		width: number;
+	} | null>(null);
+	if (!panes && picturePaneSize) setPicturePaneSize(null);
+	const reportPictureSize = useCallback(
+		(size: { height: number; width: number }) =>
+			setPicturePaneSize((current) => keepPaneSize(current, size)),
+		[],
+	);
+	// Folded and live: the reduced controls. Collapses on leaving the pocket
+	// layout, so the next fold starts reduced.
+	const [pocketExpanded, setPocketExpanded] = useState(false);
+	if (layout !== "pocket" && pocketExpanded) setPocketExpanded(false);
+	const pocketView = pickPocketView(layout, pocketExpanded);
 	// The open Duo's stream shape. Kept across folds; sent only in the panes.
 	const [outputShape, setOutputShape] = useState<OutputShape>("auto");
 	const [preflighting, setPreflighting] = useState(false);
@@ -1461,10 +1475,36 @@ export default function Index() {
 			/>
 			{deckShown && cameraFrame ? (
 				<PictureControls {...controlProps} frame={cameraFrame} />
+			) : pocketView === "pocket" ? (
+				<PocketControls
+					actionPending={preflighting}
+					audioMuted={audioMuted}
+					audioTier={audioTier}
+					liveStartedAt={liveStartedAt}
+					obsScene={
+						session && obsControl.status?.configured
+							? obsControl.status.currentScene
+							: null
+					}
+					onExpand={() => setPocketExpanded(true)}
+					onToggleMute={controlProps.onToggleMute}
+					onToggleStream={controlProps.onToggleStream}
+					reconnectStartedAt={reconnectStartedAt}
+					state={state}
+					streamUrl={streamUrl}
+					viewers={{
+						active: viewerActive,
+						counts: viewerCounts,
+						providers: directProviders,
+					}}
+				/>
 			) : (
 				<StreamCameraControls {...controlProps} />
 			)}
-			{deckShown ? null : (
+			{pocketView === "expanded" ? (
+				<PocketCollapseButton onPress={() => setPocketExpanded(false)} />
+			) : null}
+			{deckShown || pocketView === "pocket" ? null : (
 				<DirectViewerOverlay
 					active={viewerActive}
 					counts={viewerCounts}
