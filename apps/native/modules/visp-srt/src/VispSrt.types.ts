@@ -110,6 +110,13 @@ export type ChatOverlayMessage = {
 	opacity?: number;
 };
 
+/** The output's orientation, named like AVCaptureVideoOrientation (port side). */
+export type CaptureOrientation =
+	| "portrait"
+	| "portraitUpsideDown"
+	| "landscapeLeft"
+	| "landscapeRight";
+
 export type VispSrtViewRef = {
 	configure(
 		cameraId: CameraCapability["id"],
@@ -152,6 +159,11 @@ export type VispSrtViewRef = {
 	stopLiveCaptions(): Promise<void>;
 	start(url: string): Promise<void>;
 	stop(): Promise<void>;
+	/**
+	 * iOS only (absent on Android and web). The orientation the stream is locked
+	 * to while live, or the one start() would lock to now. Reads state only.
+	 */
+	getCaptureOrientation?(): Promise<CaptureOrientation | null>;
 };
 
 export type VispSrtViewProps = {

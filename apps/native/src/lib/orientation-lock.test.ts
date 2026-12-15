@@ -25,9 +25,12 @@ mock.module("expo-screen-orientation", () => ({
 	lockAsync,
 	getOrientationAsync,
 }));
-const { lockCurrentOrientation, restoreGeneralOrientationLock } = await import(
-	"./orientation-lock"
-);
+const {
+	captureOrientationLock,
+	lockGoLiveOrientation,
+	lockCurrentOrientation,
+	restoreGeneralOrientationLock,
+} = await import("./orientation-lock");
 
 beforeEach(() => {
 	lockAsync.mockClear();
@@ -77,5 +80,88 @@ describe("restoreGeneralOrientationLock", () => {
 	test("restores PORTRAIT_UP when held portrait", async () => {
 		expect(await restoreGeneralOrientationLock()).toBe(true);
 		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.PORTRAIT_UP);
+	});
+});
+
+describe("captureOrientationLock", () => {
+	// AVCaptureVideoOrientation names the port's side; UIInterfaceOrientation
+	// landscapeLeft is the home button (port) on the left too, and expo maps
+	// LANDSCAPE_LEFT to UIInterfaceOrientationMask.landscapeLeft.
+	test("maps each landscape capture orientation to the lock with the port on the same side", () => {
+		expect(captureOrientationLock("landscapeLeft")).toBe(
+			OrientationLock.LANDSCAPE_LEFT,
+		);
+		expect(captureOrientationLock("landscapeRight")).toBe(
+			OrientationLock.LANDSCAPE_RIGHT,
+		);
+	});
+	test("maps both portraits to PORTRAIT_UP, as lockCurrentOrientation does", () => {
+		expect(captureOrientationLock("portrait")).toBe(
+			OrientationLock.PORTRAIT_UP,
+		);
+		expect(captureOrientationLock("portraitUpsideDown")).toBe(
+			OrientationLock.PORTRAIT_UP,
+		);
+	});
+	test("gives nothing for an unknown or missing value", () => {
+		expect(captureOrientationLock("sideways")).toBeUndefined();
+		expect(captureOrientationLock(null)).toBeUndefined();
+		expect(captureOrientationLock(undefined)).toBeUndefined();
+	});
+});
+
+describe("lockGoLiveOrientation", () => {
+	const cameraReporting = (value: unknown) => ({
+		getCaptureOrientation: mock(async () => value as never),
+	});
+
+	test("without a hinge locks the current interface and never asks the camera", async () => {
+		const camera = cameraReporting("portrait");
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_LEFT);
+		expect(await lockGoLiveOrientation(false, camera)).toBe(true);
+		expect(camera.getCaptureOrientation).not.toHaveBeenCalled();
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_LEFT);
+	});
+	test("on a hinge device locks to the capture orientation, not the interface", async () => {
+		getOrientationAsync.mockResolvedValue(Orientation.LANDSCAPE_LEFT);
+		expect(await lockGoLiveOrientation(true, cameraReporting("portrait"))).toBe(
+			true,
+		);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.PORTRAIT_UP);
+		expect(getOrientationAsync).not.toHaveBeenCalled();
+		getOrientationAsync.mockResolvedValue(Orientation.PORTRAIT_UP);
+	});
+	test("on a hinge device locks a landscape capture orientation to the same side", async () => {
+		expect(
+			await lockGoLiveOrientation(true, cameraReporting("landscapeRight")),
+		).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_RIGHT);
+	});
+	test("falls back to the current interface when the camera call fails", async () => {
+		const camera = {
+			getCaptureOrientation: mock(async () => {
+				throw new Error("no view");
+			}),
+		};
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_RIGHT);
+		expect(await lockGoLiveOrientation(true, camera)).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_RIGHT);
+	});
+	test("falls back when the camera reports nothing usable or is missing", async () => {
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_LEFT);
+		expect(await lockGoLiveOrientation(true, cameraReporting(null))).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_LEFT);
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_LEFT);
+		expect(await lockGoLiveOrientation(true, {})).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_LEFT);
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_RIGHT);
+		expect(await lockGoLiveOrientation(true, null)).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_RIGHT);
+	});
+	test("resolves false, never throws, when the system rejects the lock", async () => {
+		lockAsync.mockRejectedValueOnce(new Error("refused"));
+		expect(await lockGoLiveOrientation(true, cameraReporting("portrait"))).toBe(
+			false,
+		);
 	});
 });

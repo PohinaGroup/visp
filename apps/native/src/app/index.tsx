@@ -94,7 +94,7 @@ import { lowLatencyStreamUrl } from "../lib/low-latency";
 import { obsControlEnabled } from "../lib/obs-control-enabled";
 import {
 	isLandscapeOrientation,
-	lockCurrentOrientation,
+	lockGoLiveOrientation,
 	restoreGeneralOrientationLock,
 } from "../lib/orientation-lock";
 import {
@@ -879,7 +879,7 @@ export default function Index() {
 						await lowLatencyStreamUrl(streamUrl, publishPath?.relay.pingUrl)
 					).url;
 				}
-				await lockCurrentOrientation();
+				await lockGoLiveOrientation(hinged, cameraRef.current);
 				restoreOrientationOnFailure = true;
 				await cameraRef.current?.start(startUrl);
 				restoreOrientationOnFailure = false;
@@ -907,6 +907,7 @@ export default function Index() {
 		directProviders.length,
 		effectiveBondingMode,
 		endBrb,
+		hinged,
 		lowLatency,
 		publishPath?.relay.pingUrl,
 		publishPathId,

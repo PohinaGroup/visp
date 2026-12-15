@@ -1866,6 +1866,19 @@ final class VispSrtView: ExpoView {
     return url
   }
 
+  /// The orientation the stream is locked to while live, or the one start()
+  /// would lock to now, named like `AVCaptureVideoOrientation`. Reads state
+  /// only: never touches the session, the mixer or the applied orientation.
+  func captureOrientation() -> String? {
+    switch lockedOrientation ?? currentOrientation() {
+    case .portrait: return "portrait"
+    case .portraitUpsideDown: return "portraitUpsideDown"
+    case .landscapeLeft: return "landscapeLeft"
+    case .landscapeRight: return "landscapeRight"
+    @unknown default: return nil
+    }
+  }
+
   private func currentOrientation() -> AVCaptureVideoOrientation {
     let interface = window?.windowScene.flatMap {
       DeviceUtil.videoOrientation(by: $0.interfaceOrientation)

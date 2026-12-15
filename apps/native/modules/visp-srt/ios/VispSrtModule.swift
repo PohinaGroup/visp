@@ -151,6 +151,10 @@ final class VispSrtModule: Module {
         try await view.capabilities()
       }
 
+      AsyncFunction("getCaptureOrientation") { (view: VispSrtView) -> String? in
+        await view.captureOrientation()
+      }
+
       AsyncFunction("prepare") { (view: VispSrtView) in
         try await view.prepare()
       }
