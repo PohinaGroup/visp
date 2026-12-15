@@ -1,4 +1,5 @@
 import type { HingeStatus } from "./hinge";
+import type { PictureFrame } from "./picture-frame";
 
 /**
  * Narrowest window that gets two panes. Measured on the Duo: folded outer
@@ -21,4 +22,18 @@ export function pickStreamLayout(input: {
 	return input.hinged && open && input.windowWidth >= PANES_MIN_WIDTH
 		? "panes"
 		: "overlay";
+}
+
+export type StreamControls = "overlay" | "panes";
+
+/**
+ * Which controls show. The panes' picture controls and deck only once the
+ * picture pane has a frame: until then the camera is full screen over the
+ * deck, so today's overlay stays, and Stop is always reachable.
+ */
+export function pickStreamControls(
+	layout: StreamLayout,
+	pictureFrame: PictureFrame | null,
+): StreamControls {
+	return layout === "panes" && pictureFrame ? "panes" : "overlay";
 }

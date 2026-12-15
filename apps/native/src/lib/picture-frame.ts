@@ -29,3 +29,17 @@ export function pictureFrame(
 	}
 	return { height, width, x: insets.left, y: insets.top };
 }
+
+type PaneSize = { height: number; width: number };
+
+/** Keeps the stored size when a layout event repeats it, so it re-renders nothing. */
+export function keepPaneSize(
+	current: PaneSize | null,
+	next: PaneSize,
+): PaneSize {
+	return current &&
+		current.width === next.width &&
+		current.height === next.height
+		? current
+		: next;
+}

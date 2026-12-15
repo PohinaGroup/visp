@@ -93,9 +93,9 @@ import {
 	lockCurrentOrientation,
 	restoreGeneralOrientationLock,
 } from "../lib/orientation-lock";
-import { pictureFrame } from "../lib/picture-frame";
+import { keepPaneSize, pictureFrame } from "../lib/picture-frame";
 import { IS_WEB } from "../lib/platform";
-import { pickStreamLayout } from "../lib/stream-layout";
+import { pickStreamControls, pickStreamLayout } from "../lib/stream-layout";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
 	deleteStreamUrl,
@@ -228,16 +228,38 @@ export default function Index() {
 	const window = useWindowDimensions();
 	const { hinged, status: hingeStatus } = useHingeDevice();
 	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
-	const panes =
-		pickStreamLayout({ hinged, hingeStatus, windowWidth: window.width }) ===
-		"panes";
+	const layout = pickStreamLayout({
+		hinged,
+		hingeStatus,
+		windowWidth: window.width,
+	});
+	const panes = layout === "panes";
 	// The picture pane's size from its own layout. Cleared on leaving the
-	// panes, so a return in another pose never starts from a stale frame.
+	// panes and on any window size change (a pose change inside the panes),
+	// so a new pose never starts from the old pose's frame: the overlay shows
+	// until the pane reports again.
 	const [picturePaneSize, setPicturePaneSize] = useState<{
 		height: number;
 		width: number;
 	} | null>(null);
-	if (!panes && picturePaneSize) setPicturePaneSize(null);
+	const [paneWindow, setPaneWindow] = useState({
+		height: window.height,
+		width: window.width,
+	});
+	if (
+		paneWindow.width !== window.width ||
+		paneWindow.height !== window.height
+	) {
+		setPaneWindow({ height: window.height, width: window.width });
+		setPicturePaneSize(null);
+	} else if (!panes && picturePaneSize) {
+		setPicturePaneSize(null);
+	}
+	const reportPictureSize = useCallback(
+		(size: { height: number; width: number }) =>
+			setPicturePaneSize((current) => keepPaneSize(current, size)),
+		[],
+	);
 	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
@@ -1354,6 +1376,9 @@ export default function Index() {
 	// Null until the picture pane has a size: the camera stays full screen,
 	// so the preview never has a zero frame. Always null off the panes.
 	const cameraFrame = panes ? pictureFrame(picturePaneSize, insets) : null;
+	// The overlay stays until the picture has a frame, so the controls (Stop
+	// among them) never vanish while the pane host is still being measured.
+	const deckShown = pickStreamControls(layout, cameraFrame) === "panes";
 	const deckAlerts = chatEnabled && chatPreferences.alerts;
 	const deckMessages = chatOverlayMode !== "hidden";
 	return (
@@ -1377,32 +1402,33 @@ export default function Index() {
 					{panes ? (
 						<StreamPanes
 							deck={
-								<StreamDeck
-									{...controlProps}
-									brbHold={{
-										busy: preflighting,
-										onEnd: endBrbHold,
-										providers: brbHoldProviders,
-									}}
-									chat={
-										deckAlerts || deckMessages ? (
-											<DeckChat
-												alerts={deckAlerts ? liveChat.alerts : undefined}
-												disappearingMessages={
-													chatPreferences.disappearingMessages
-												}
-												messages={deckMessages ? liveChat.messages : undefined}
-											/>
-										) : null
-									}
-									viewers={{
-										active: viewerActive,
-										counts: viewerCounts,
-										providers: directProviders,
-									}}
-								/>
+								deckShown ? (
+									<StreamDeck
+										{...controlProps}
+										brbHold={{
+											busy: preflighting,
+											onEnd: endBrbHold,
+											providers: brbHoldProviders,
+										}}
+										chat={
+											deckAlerts || deckMessages ? (
+												<DeckChat
+													alerts={deckAlerts ? liveChat.alerts : undefined}
+													messages={
+														deckMessages ? liveChat.messages : undefined
+													}
+												/>
+											) : null
+										}
+										viewers={{
+											active: viewerActive,
+											counts: viewerCounts,
+											providers: directProviders,
+										}}
+									/>
+								) : null
 							}
-							onPictureSize={setPicturePaneSize}
+							onPictureSize={reportPictureSize}
 						/>
 					) : null}
 				</View>
@@ -1426,14 +1452,12 @@ export default function Index() {
 						: StyleSheet.absoluteFill
 				}
 			/>
-			{panes ? (
-				cameraFrame ? (
-					<PictureControls {...controlProps} frame={cameraFrame} />
-				) : null
+			{deckShown && cameraFrame ? (
+				<PictureControls {...controlProps} frame={cameraFrame} />
 			) : (
 				<StreamCameraControls {...controlProps} />
 			)}
-			{panes ? null : (
+			{deckShown ? null : (
 				<DirectViewerOverlay
 					active={viewerActive}
 					counts={viewerCounts}
@@ -1441,7 +1465,7 @@ export default function Index() {
 					providers={directProviders}
 				/>
 			)}
-			{panes ? null : (
+			{deckShown ? null : (
 				<BrbHoldBanner
 					busy={preflighting}
 					hinged={hinged}
@@ -1459,7 +1483,7 @@ export default function Index() {
 				}
 				messages={liveChat.messages}
 			/>
-			{chatOverlayMode === "floating" && !panes ? (
+			{chatOverlayMode === "floating" && !deckShown ? (
 				<FloatingChatLayer
 					disappearingMessages={chatPreferences.disappearingMessages}
 					hinged={hinged}
@@ -1473,7 +1497,7 @@ export default function Index() {
 					position={chatPreferences.floating[orientation]}
 				/>
 			) : null}
-			{chatEnabled && chatPreferences.alerts && !panes ? (
+			{chatEnabled && chatPreferences.alerts && !deckShown ? (
 				<AlertBanner alerts={liveChat.alerts} hinged={hinged} />
 			) : null}
 			{toast ? (

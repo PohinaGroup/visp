@@ -1,14 +1,6 @@
 import * as UI from "@expo/ui";
 import { useEffect, useState } from "react";
-import {
-	Linking,
-	Pressable,
-	ScrollView,
-	type StyleProp,
-	Text,
-	View,
-	type ViewStyle,
-} from "react-native";
+import { Linking, Pressable, ScrollView, Text, View } from "react-native";
 import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import type {
 	BondingMode,
@@ -146,9 +138,19 @@ export function FocusSurface({
 	);
 }
 
-export function StatusPill({ state }: { state: StreamState }) {
+/** `deck` gives the open Duo's deck a visible surface; the overlay omits it. */
+export function StatusPill({
+	deck = false,
+	state,
+}: {
+	deck?: boolean;
+	state: StreamState;
+}) {
 	return (
-		<View accessibilityLabel={STATE_LABELS[state]} style={styles.statusPill}>
+		<View
+			accessibilityLabel={STATE_LABELS[state]}
+			style={deck ? [styles.statusPill, styles.deckSurface] : styles.statusPill}
+		>
 			<View style={[styles.statusDot, state === "live" && styles.liveDot]} />
 			<Text style={styles.statusText}>{STATE_LABELS[state]}</Text>
 		</View>
@@ -160,6 +162,7 @@ export function IndicatorPill({
 	audioTier,
 	bondingMode,
 	chatVisible,
+	deck = false,
 	errorCode,
 	stabilized,
 }: {
@@ -167,11 +170,16 @@ export function IndicatorPill({
 	audioTier: AudioTier;
 	bondingMode: BondingMode;
 	chatVisible: boolean;
+	deck?: boolean;
 	errorCode?: string;
 	stabilized: boolean;
 }) {
 	return (
-		<View style={styles.indicatorPill}>
+		<View
+			style={
+				deck ? [styles.indicatorPill, styles.deckSurface] : styles.indicatorPill
+			}
+		>
 			<View
 				accessibilityLabel={`Microphone ${AUDIO_TIER_LABELS[audioTier]}`}
 				style={styles.micMeter}
@@ -206,10 +214,12 @@ export function IndicatorPill({
 
 /** Info (signed in) and Settings, as siblings for the caller's row. */
 export function SheetButtons({
+	deck,
 	onOpenInfo,
 	onOpenSettings,
 	signedIn,
 }: {
+	deck?: boolean;
 	onOpenInfo: () => void;
 	onOpenSettings: () => void;
 	signedIn: boolean;
@@ -222,6 +232,7 @@ export function SheetButtons({
 					onPress={onOpenInfo}
 					style={({ pressed }) => [
 						styles.settingsButton,
+						deck && styles.deckSurface,
 						pressed && styles.buttonPressed,
 					]}
 				>
@@ -233,6 +244,7 @@ export function SheetButtons({
 				onPress={onOpenSettings}
 				style={({ pressed }) => [
 					styles.settingsButton,
+					deck && styles.deckSurface,
 					pressed && styles.buttonPressed,
 				]}
 			>
@@ -341,6 +353,7 @@ export function FormatLine({
 }
 
 export function ExposureControls({
+	deck = false,
 	exposureBias,
 	focusExposureLocked,
 	onSetExposureBias,
@@ -351,13 +364,17 @@ export function ExposureControls({
 	| "focusExposureLocked"
 	| "onSetExposureBias"
 	| "onToggleFocusExposureLock"
->) {
+> & { deck?: boolean }) {
 	return (
 		<View style={styles.exposureControls}>
 			<Pressable
 				accessibilityRole="button"
 				onPress={onToggleFocusExposureLock}
-				style={styles.focusLockButton}
+				style={
+					deck
+						? [styles.focusLockButton, styles.deckSurface]
+						: styles.focusLockButton
+				}
 			>
 				<Text style={styles.focusLockText}>
 					{focusExposureLocked ? "AE/AF LOCK" : "LOCK AE/AF"}
@@ -412,7 +429,7 @@ export function CoreTransport({
 	audioMuted,
 	cameraSwitchDisabled,
 	cameras,
-	liveButtonStyle,
+	deck,
 	onFlipCamera,
 	onToggleMute,
 	onToggleStream,
@@ -431,7 +448,7 @@ export function CoreTransport({
 	| "state"
 	| "streaming"
 	| "streamUrl"
-> & { liveButtonStyle?: StyleProp<ViewStyle> }) {
+> & { deck?: boolean }) {
 	return (
 		<>
 			{cameras.length > 1 ? (
@@ -442,6 +459,7 @@ export function CoreTransport({
 					onPress={onFlipCamera}
 					style={({ pressed }) => [
 						styles.roundButton,
+						deck && styles.deckSurface,
 						cameraSwitchDisabled && styles.actionDisabled,
 						pressed && styles.buttonPressed,
 					]}
@@ -457,6 +475,7 @@ export function CoreTransport({
 				onPress={onToggleMute}
 				style={({ pressed }) => [
 					styles.roundButton,
+					deck && styles.deckSurface,
 					audioMuted && styles.mutedButton,
 					pressed && styles.buttonPressed,
 				]}
@@ -475,7 +494,7 @@ export function CoreTransport({
 				onPress={onToggleStream}
 				style={({ pressed }) => [
 					styles.liveButton,
-					liveButtonStyle,
+					deck && styles.deckLiveButton,
 					actionPending && styles.actionDisabled,
 					streaming && styles.stopButton,
 					pressed && styles.buttonPressed,

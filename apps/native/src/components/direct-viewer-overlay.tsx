@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import { apiClient } from "../lib/backend";
+import { streamScreenStyles } from "./stream-screen.styles";
 
 const POLL_INTERVAL_MS = 15_000;
 const EMPTY_COUNTS: Record<DirectProvider, number | null> = {
@@ -75,9 +76,12 @@ export function DirectViewerOverlay({
 /** Viewer counts per platform, without the overlay layer. */
 export function DirectViewerPill({
 	counts,
+	deck = false,
 	providers,
 }: {
 	counts: Record<DirectProvider, number | null>;
+	/** A visible surface for the open Duo's deck; the overlay omits it. */
+	deck?: boolean;
 	providers: DirectProvider[];
 }) {
 	const accessibilityLabel = providers
@@ -92,7 +96,7 @@ export function DirectViewerPill({
 			accessibilityLabel={accessibilityLabel}
 			accessibilityLiveRegion="polite"
 			accessible
-			style={styles.pill}
+			style={deck ? [styles.pill, streamScreenStyles.deckSurface] : styles.pill}
 		>
 			{providers.map((provider) => (
 				<View key={provider} style={styles.provider}>

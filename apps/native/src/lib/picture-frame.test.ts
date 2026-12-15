@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { pictureFrame } from "./picture-frame";
+import { keepPaneSize, pictureFrame } from "./picture-frame";
 
 // The inner display, status rail off: safe insets top 82, left 0.
 const INSETS = { left: 0, top: 82 };
@@ -32,5 +32,18 @@ describe("pictureFrame", () => {
 
 	test("a non-finite size gives no frame", () => {
 		expect(pictureFrame({ height: Number.NaN, width: 591 }, INSETS)).toBeNull();
+	});
+});
+
+describe("keepPaneSize", () => {
+	test("an unchanged size keeps the stored object", () => {
+		const current = { height: 553, width: 591 };
+		expect(keepPaneSize(current, { height: 553, width: 591 })).toBe(current);
+	});
+
+	test("a changed size or no stored size takes the new one", () => {
+		const next = { height: 421, width: 669 };
+		expect(keepPaneSize({ height: 553, width: 591 }, next)).toBe(next);
+		expect(keepPaneSize(null, next)).toBe(next);
 	});
 });

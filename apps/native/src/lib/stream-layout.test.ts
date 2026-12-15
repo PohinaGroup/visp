@@ -1,6 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
-import { PANES_MIN_WIDTH, pickStreamLayout } from "./stream-layout";
+import {
+	PANES_MIN_WIDTH,
+	pickStreamControls,
+	pickStreamLayout,
+} from "./stream-layout";
 
 const FOLDED = 466;
 const FOLDED_LANDSCAPE = 678;
@@ -69,5 +73,22 @@ describe("pickStreamLayout", () => {
 		expect(pickStreamLayout({ ...at, windowWidth: PANES_MIN_WIDTH - 1 })).toBe(
 			"overlay",
 		);
+	});
+});
+
+describe("pickStreamControls", () => {
+	const FRAME = { height: 553, width: 591, x: 0, y: 82 };
+
+	test("the overlay layout gets the overlay controls", () => {
+		expect(pickStreamControls("overlay", null)).toBe("overlay");
+		expect(pickStreamControls("overlay", FRAME)).toBe("overlay");
+	});
+
+	test("panes without a picture frame keep the overlay controls", () => {
+		expect(pickStreamControls("panes", null)).toBe("overlay");
+	});
+
+	test("panes with a picture frame get the picture controls and the deck", () => {
+		expect(pickStreamControls("panes", FRAME)).toBe("panes");
 	});
 });

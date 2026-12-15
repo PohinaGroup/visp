@@ -22,7 +22,8 @@ export function StreamPanes({
 	deck,
 	onPictureSize,
 }: {
-	deck: ReactElement;
+	/** Null until the caller shows the deck; the pane still lays out. */
+	deck: ReactElement | null;
 	onPictureSize: (size: { height: number; width: number }) => void;
 }) {
 	return (
@@ -48,7 +49,10 @@ export function StreamPanes({
 				<ArrangementView.Secondary>
 					<Group modifiers={DECK_SIZE}>
 						<RNHostView>
-							<View style={styles.fill}>{deck}</View>
+							{/* Not collapsable: the pane keeps its content while `deck` is null. */}
+							<View collapsable={false} style={styles.fill}>
+								{deck}
+							</View>
 						</RNHostView>
 					</Group>
 				</ArrangementView.Secondary>

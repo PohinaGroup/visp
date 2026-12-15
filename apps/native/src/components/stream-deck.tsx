@@ -1,11 +1,10 @@
 import type { ChatAlert, ChatMessage } from "@VISP/api/chat/contract";
 import type { DirectProvider } from "@VISP/api/direct";
-import type { ReactElement } from "react";
+import { type ComponentRef, type ReactElement, useRef } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { supportsImageStabilization } from "../lib/camera-settings";
-import { visibleChatMessages } from "../lib/chat-model";
+import { dockedChatMessages } from "../lib/chat-model";
 import type { PictureFrame } from "../lib/picture-frame";
-import { useChatFadeClock } from "../lib/use-chat-fade-clock";
 import { AlertBanner } from "./alert-banner";
 import { BrbHoldCard } from "./brb-hold-banner";
 import { DirectViewerPill } from "./direct-viewer-overlay";
@@ -102,7 +101,7 @@ export function StreamDeck({
 	return (
 		<View style={deckStyles.deck}>
 			<View style={deckStyles.strip}>
-				<StatusPill state={state} />
+				<StatusPill deck state={state} />
 				{state === "live" || state === "reconnecting" ? (
 					<Text style={styles.streamDuration}>
 						{elapsed ? `Stream ${elapsed}` : "Starting stream"}
@@ -114,12 +113,14 @@ export function StreamDeck({
 					audioTier={audioTier}
 					bondingMode={bondingMode}
 					chatVisible={chatVisible}
+					deck
 					errorCode={errorCode}
 					stabilized={stabilized}
 				/>
 				{viewers.active && viewers.providers.length > 0 ? (
 					<DirectViewerPill
 						counts={viewers.counts}
+						deck
 						providers={viewers.providers}
 					/>
 				) : null}
@@ -154,6 +155,7 @@ export function StreamDeck({
 				) : null}
 				{configuration ? (
 					<ExposureControls
+						deck
 						exposureBias={exposureBias}
 						focusExposureLocked={focusExposureLocked}
 						onSetExposureBias={onSetExposureBias}
@@ -167,6 +169,7 @@ export function StreamDeck({
 				{brbHold.providers.length > 0 ? (
 					<BrbHoldCard
 						busy={brbHold.busy}
+						deck
 						onEnd={brbHold.onEnd}
 						providers={brbHold.providers}
 					/>
@@ -178,7 +181,7 @@ export function StreamDeck({
 						audioMuted={audioMuted}
 						cameraSwitchDisabled={cameraSwitchDisabled}
 						cameras={cameras}
-						liveButtonStyle={deckStyles.liveButton}
+						deck
 						onFlipCamera={onFlipCamera}
 						onToggleMute={onToggleMute}
 						onToggleStream={onToggleStream}
@@ -187,6 +190,7 @@ export function StreamDeck({
 						streamUrl={streamUrl}
 					/>
 					<SheetButtons
+						deck
 						onOpenInfo={onOpenInfo}
 						onOpenSettings={onOpenSettings}
 						signedIn={signedIn}
@@ -205,51 +209,46 @@ export function StreamDeck({
 }
 
 /**
- * The deck's chat: alerts at the top, then the chat list docked to the
- * bottom of whatever height is left, newest last. Each part is omitted when
- * its preference is off.
+ * The deck's chat: alerts at the top, then the most recent messages the app
+ * holds, newest at the bottom, scrollable and without the floating overlay's
+ * age-out. Each part is omitted when its preference is off.
  */
 export function DeckChat({
 	alerts,
-	disappearingMessages,
 	messages,
 }: {
 	alerts?: Array<ChatAlert & { receivedAt: number }>;
-	disappearingMessages: boolean;
 	messages?: Array<ChatMessage & { receivedAt: number }>;
 }) {
 	return (
 		<>
 			{alerts ? <AlertBanner alerts={alerts} docked hinged /> : null}
-			{messages ? (
-				<DockedChatList
-					disappearingMessages={disappearingMessages}
-					messages={messages}
-				/>
-			) : null}
+			{messages ? <DockedChatList messages={messages} /> : null}
 		</>
 	);
 }
 
 function DockedChatList({
-	disappearingMessages,
 	messages,
 }: {
-	disappearingMessages: boolean;
 	messages: Array<ChatMessage & { receivedAt: number }>;
 }) {
-	const newestReceivedAt = messages.at(-1)?.receivedAt ?? 0;
-	const now = useChatFadeClock(true, disappearingMessages, newestReceivedAt);
-	const visible = visibleChatMessages(messages, disappearingMessages, now);
+	const list = useRef<ComponentRef<typeof ScrollView>>(null);
 	return (
-		<View style={deckStyles.chatList}>
-			{visible.map((message) => (
+		<ScrollView
+			contentContainerStyle={deckStyles.chatListContent}
+			onContentSizeChange={() => list.current?.scrollToEnd({ animated: false })}
+			ref={list}
+			showsVerticalScrollIndicator={false}
+			style={deckStyles.chatList}
+		>
+			{dockedChatMessages(messages).map((message) => (
 				<ChatMessageRow
 					key={`${message.provider}-${message.id}`}
 					message={message}
 				/>
 			))}
-		</View>
+		</ScrollView>
 	);
 }
 
@@ -314,12 +313,9 @@ const deckStyles = StyleSheet.create({
 		gap: 8,
 		minHeight: 72,
 	},
-	chatList: {
-		flex: 1,
-		gap: 6,
-		justifyContent: "flex-end",
-		overflow: "hidden",
-	},
+	chatList: { flex: 1 },
+	// Grows to the list's height so a short list sits at the bottom.
+	chatListContent: { flexGrow: 1, gap: 6, justifyContent: "flex-end" },
 	deck: {
 		backgroundColor: "#07090d",
 		flex: 1,
@@ -328,9 +324,6 @@ const deckStyles = StyleSheet.create({
 	},
 	details: { flexGrow: 0, flexShrink: 1 },
 	detailsContent: { alignItems: "center", gap: 10 },
-	// Narrower than the overlay's 164 so flip, mute and go live share one line
-	// in the narrowest deck the split gives (300 pt).
-	liveButton: { minWidth: 136 },
 	picture: { position: "absolute" },
 	pictureZoom: { bottom: 16, left: 0, position: "absolute", right: 0 },
 	spacer: { flexGrow: 1 },
