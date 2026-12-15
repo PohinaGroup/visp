@@ -235,26 +235,15 @@ export default function Index() {
 	});
 	const panes = layout === "panes";
 	// The picture pane's size from its own layout. Cleared on leaving the
-	// panes and on any window size change (a pose change inside the panes),
-	// so a new pose never starts from the old pose's frame: the overlay shows
-	// until the pane reports again.
+	// panes, so a return never starts from a stale frame. A pose change inside
+	// the panes keeps it: the old size shows for a moment and the pane's next
+	// layout event replaces it, where clearing it could leave the overlay up
+	// if that event came before the window size changed.
 	const [picturePaneSize, setPicturePaneSize] = useState<{
 		height: number;
 		width: number;
 	} | null>(null);
-	const [paneWindow, setPaneWindow] = useState({
-		height: window.height,
-		width: window.width,
-	});
-	if (
-		paneWindow.width !== window.width ||
-		paneWindow.height !== window.height
-	) {
-		setPaneWindow({ height: window.height, width: window.width });
-		setPicturePaneSize(null);
-	} else if (!panes && picturePaneSize) {
-		setPicturePaneSize(null);
-	}
+	if (!panes && picturePaneSize) setPicturePaneSize(null);
 	const reportPictureSize = useCallback(
 		(size: { height: number; width: number }) =>
 			setPicturePaneSize((current) => keepPaneSize(current, size)),
