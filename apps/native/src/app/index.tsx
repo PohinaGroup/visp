@@ -36,8 +36,17 @@ import {
 } from "../components/direct-viewer-overlay";
 import { EmbeddedChatOverlayBridge } from "../components/embedded-chat-overlay-bridge";
 import { FloatingChatLayer } from "../components/floating-chat-layer";
-import { StreamCameraControls } from "../components/stream-camera-controls";
+import {
+	StreamCameraControls,
+	type StreamCameraControlsProps,
+} from "../components/stream-camera-controls";
+import {
+	DeckChat,
+	PictureControls,
+	StreamDeck,
+} from "../components/stream-deck";
 import { StreamInfoSheet } from "../components/stream-info-sheet";
+import { StreamPanes } from "../components/stream-panes";
 import { streamScreenStyles as styles } from "../components/stream-screen.styles";
 import {
 	brbHoldingProviders,
@@ -84,7 +93,9 @@ import {
 	lockCurrentOrientation,
 	restoreGeneralOrientationLock,
 } from "../lib/orientation-lock";
+import { pictureFrame } from "../lib/picture-frame";
 import { IS_WEB } from "../lib/platform";
+import { pickStreamLayout } from "../lib/stream-layout";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
 	deleteStreamUrl,
@@ -217,6 +228,16 @@ export default function Index() {
 	const window = useWindowDimensions();
 	const { hinged, status: hingeStatus } = useHingeDevice();
 	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
+	const panes =
+		pickStreamLayout({ hinged, hingeStatus, windowWidth: window.width }) ===
+		"panes";
+	// The picture pane's size from its own layout. Cleared on leaving the
+	// panes, so a return in another pose never starts from a stale frame.
+	const [picturePaneSize, setPicturePaneSize] = useState<{
+		height: number;
+		width: number;
+	} | null>(null);
+	if (!panes && picturePaneSize) setPicturePaneSize(null);
 	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
@@ -1268,98 +1289,166 @@ export default function Index() {
 	}
 
 	const streaming = isStreamSession(state);
+	const controlProps: StreamCameraControlsProps = {
+		actionPending: preflighting,
+		audioMuted,
+		activeMicrophoneName: selectedAudioInputName,
+		audioTier,
+		audioWarning,
+		bondingMode: effectiveBondingMode,
+		cameraSwitchDisabled,
+		cameras,
+		chatVisible: Boolean(session && chatOverlayMode !== "hidden"),
+		configuration,
+		destinationError: directPath ? directFailureSummary(directPath) : undefined,
+		destinationHint: noPlatformOutput
+			? state === "live"
+				? "Only VISP receives this stream. To go live on Twitch, Kick, or YouTube, stop, then tap here and add it under Stream to. Streaming through OBS? Nothing to do."
+				: "Not connected to Twitch, Kick, or YouTube yet. Tap to add one under Stream to. Streaming through OBS? Nothing to do."
+			: undefined,
+		destinationStatus:
+			state === "live" && !noPlatformOutput
+				? directPath && directStateSummary(directPath) !== "No direct output"
+					? directStateSummary(directPath)
+					: "Relay connected. Destination status unavailable."
+				: undefined,
+		errorCode,
+		exposureBias,
+		focusExposureLocked,
+		hinged,
+		imageStabilizationActive: imageStabilizationEnabled,
+		linkStats,
+		linkStatsFresh,
+		message,
+		obsControl,
+		onEditUrl: () => {
+			setDraft("");
+			setEditing(true);
+		},
+		onExitPreview: () => setPreviewing(false),
+		onFocusAt: (x, y) => void focusAt(x, y),
+		onFlipCamera: flipCamera,
+		onOpenInfo: () => setStreamInfoOpen(true),
+		onOpenSettings: openSettings,
+		onSelectZoom: (level) => void selectZoom(level),
+		onSetExposureBias: (bias) => void setCameraExposureBias(bias),
+		onToggleFocusExposureLock: () => void toggleFocusExposureLock(),
+		onToggleMute: () => void toggleMute(),
+		onToggleOrientation: () => void toggleOrientation(),
+		onToggleStream: () => void toggleStream(),
+		orientationButtonHidden,
+		qualityFallbackRecommended,
+		reconnectStartedAt,
+		selectedZoom,
+		signedIn: Boolean(session),
+		state,
+		streaming,
+		streamUrl,
+		streamStartedAt: liveStartedAt,
+		videoBitrateCeilingKbps: videoBitrateCeiling,
+	};
+	const brbHoldProviders = streaming ? [] : holdingProviders;
+	const endBrbHold = () => {
+		if (publishPathId) void endBrb(publishPathId);
+	};
+	// Null until the picture pane has a size: the camera stays full screen,
+	// so the preview never has a zero frame. Always null off the panes.
+	const cameraFrame = panes ? pictureFrame(picturePaneSize, insets) : null;
+	const deckAlerts = chatEnabled && chatPreferences.alerts;
+	const deckMessages = chatOverlayMode !== "hidden";
 	return (
 		<View style={styles.container}>
 			<StatusBar
 				style="light"
 				verticalBarBehaviorIOS={hinged ? "disabled" : undefined}
 			/>
+			{/*
+			 * The pane host's slot, before the camera so the camera draws above
+			 * it. The wrapper exists for the whole life of a hinge device and is
+			 * never flattened, so switching layouts changes only its children and
+			 * never the camera view's siblings. Off a hinge device it is absent.
+			 */}
+			{hinged ? (
+				<View
+					collapsable={false}
+					pointerEvents="box-none"
+					style={StyleSheet.absoluteFill}
+				>
+					{panes ? (
+						<StreamPanes
+							deck={
+								<StreamDeck
+									{...controlProps}
+									brbHold={{
+										busy: preflighting,
+										onEnd: endBrbHold,
+										providers: brbHoldProviders,
+									}}
+									chat={
+										deckAlerts || deckMessages ? (
+											<DeckChat
+												alerts={deckAlerts ? liveChat.alerts : undefined}
+												disappearingMessages={
+													chatPreferences.disappearingMessages
+												}
+												messages={deckMessages ? liveChat.messages : undefined}
+											/>
+										) : null
+									}
+									viewers={{
+										active: viewerActive,
+										counts: viewerCounts,
+										providers: directProviders,
+									}}
+								/>
+							}
+							onPictureSize={setPicturePaneSize}
+						/>
+					) : null}
+				</View>
+			) : null}
 			<VispSrtView
 				hinged={hinged}
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
+				previewFit={cameraFrame !== null}
 				ref={attachCamera}
-				style={StyleSheet.absoluteFill}
-			/>
-			<StreamCameraControls
-				actionPending={preflighting}
-				audioMuted={audioMuted}
-				activeMicrophoneName={selectedAudioInputName}
-				audioTier={audioTier}
-				audioWarning={audioWarning}
-				bondingMode={effectiveBondingMode}
-				cameraSwitchDisabled={cameraSwitchDisabled}
-				cameras={cameras}
-				chatVisible={Boolean(session && chatOverlayMode !== "hidden")}
-				configuration={configuration}
-				destinationError={
-					directPath ? directFailureSummary(directPath) : undefined
+				style={
+					cameraFrame
+						? {
+								height: cameraFrame.height,
+								left: cameraFrame.x,
+								position: "absolute",
+								top: cameraFrame.y,
+								width: cameraFrame.width,
+							}
+						: StyleSheet.absoluteFill
 				}
-				destinationHint={
-					noPlatformOutput
-						? state === "live"
-							? "Only VISP receives this stream. To go live on Twitch, Kick, or YouTube, stop, then tap here and add it under Stream to. Streaming through OBS? Nothing to do."
-							: "Not connected to Twitch, Kick, or YouTube yet. Tap to add one under Stream to. Streaming through OBS? Nothing to do."
-						: undefined
-				}
-				destinationStatus={
-					state === "live" && !noPlatformOutput
-						? directPath &&
-							directStateSummary(directPath) !== "No direct output"
-							? directStateSummary(directPath)
-							: "Relay connected. Destination status unavailable."
-						: undefined
-				}
-				errorCode={errorCode}
-				exposureBias={exposureBias}
-				focusExposureLocked={focusExposureLocked}
-				hinged={hinged}
-				imageStabilizationActive={imageStabilizationEnabled}
-				linkStats={linkStats}
-				linkStatsFresh={linkStatsFresh}
-				message={message}
-				obsControl={obsControl}
-				onEditUrl={() => {
-					setDraft("");
-					setEditing(true);
-				}}
-				onExitPreview={() => setPreviewing(false)}
-				onFocusAt={(x, y) => void focusAt(x, y)}
-				onFlipCamera={flipCamera}
-				onOpenInfo={() => setStreamInfoOpen(true)}
-				onOpenSettings={openSettings}
-				onSelectZoom={(level) => void selectZoom(level)}
-				onSetExposureBias={(bias) => void setCameraExposureBias(bias)}
-				onToggleFocusExposureLock={() => void toggleFocusExposureLock()}
-				onToggleMute={() => void toggleMute()}
-				onToggleOrientation={() => void toggleOrientation()}
-				onToggleStream={() => void toggleStream()}
-				orientationButtonHidden={orientationButtonHidden}
-				qualityFallbackRecommended={qualityFallbackRecommended}
-				reconnectStartedAt={reconnectStartedAt}
-				selectedZoom={selectedZoom}
-				signedIn={Boolean(session)}
-				state={state}
-				streaming={streaming}
-				streamUrl={streamUrl}
-				streamStartedAt={liveStartedAt}
-				videoBitrateCeilingKbps={videoBitrateCeiling}
 			/>
-			<DirectViewerOverlay
-				active={viewerActive}
-				counts={viewerCounts}
-				hinged={hinged}
-				providers={directProviders}
-			/>
-			<BrbHoldBanner
-				busy={preflighting}
-				hinged={hinged}
-				providers={streaming ? [] : holdingProviders}
-				onEnd={() => {
-					if (publishPathId) void endBrb(publishPathId);
-				}}
-			/>
+			{panes ? (
+				cameraFrame ? (
+					<PictureControls {...controlProps} frame={cameraFrame} />
+				) : null
+			) : (
+				<StreamCameraControls {...controlProps} />
+			)}
+			{panes ? null : (
+				<DirectViewerOverlay
+					active={viewerActive}
+					counts={viewerCounts}
+					hinged={hinged}
+					providers={directProviders}
+				/>
+			)}
+			{panes ? null : (
+				<BrbHoldBanner
+					busy={preflighting}
+					hinged={hinged}
+					providers={brbHoldProviders}
+					onEnd={endBrbHold}
+				/>
+			)}
 			<EmbeddedChatOverlayBridge
 				cameraRef={cameraRef}
 				corner={chatPreferences.corner}
@@ -1370,7 +1459,7 @@ export default function Index() {
 				}
 				messages={liveChat.messages}
 			/>
-			{chatOverlayMode === "floating" ? (
+			{chatOverlayMode === "floating" && !panes ? (
 				<FloatingChatLayer
 					disappearingMessages={chatPreferences.disappearingMessages}
 					hinged={hinged}
@@ -1384,7 +1473,7 @@ export default function Index() {
 					position={chatPreferences.floating[orientation]}
 				/>
 			) : null}
-			{chatEnabled && chatPreferences.alerts ? (
+			{chatEnabled && chatPreferences.alerts && !panes ? (
 				<AlertBanner alerts={liveChat.alerts} hinged={hinged} />
 			) : null}
 			{toast ? (

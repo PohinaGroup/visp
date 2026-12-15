@@ -55,26 +55,41 @@ export function BrbHoldBanner({
 			pointerEvents="box-none"
 			style={styles.layer}
 		>
-			<View style={styles.banner}>
-				<View style={styles.copy}>
-					<Text style={styles.title}>Your BRB card is live</Text>
-					<Text style={styles.detail}>
-						{`${providers.map(providerLabel).join(" · ")} · go live again to come back`}
-					</Text>
-				</View>
-				<Pressable
-					accessibilityRole="button"
-					disabled={busy}
-					style={({ pressed }) => [
-						styles.button,
-						pressed || busy ? styles.buttonPressed : null,
-					]}
-					onPress={onEnd}
-				>
-					<Text style={styles.buttonText}>End</Text>
-				</Pressable>
-			</View>
+			<BrbHoldCard busy={busy} onEnd={onEnd} providers={providers} />
 		</SafeAreaView>
+	);
+}
+
+/** The held card's notice and its End button, without the overlay layer. */
+export function BrbHoldCard({
+	busy,
+	onEnd,
+	providers,
+}: {
+	busy: boolean;
+	onEnd: () => void;
+	providers: DirectProvider[];
+}) {
+	return (
+		<View style={styles.banner}>
+			<View style={styles.copy}>
+				<Text style={styles.title}>Your BRB card is live</Text>
+				<Text style={styles.detail}>
+					{`${providers.map(providerLabel).join(" · ")} · go live again to come back`}
+				</Text>
+			</View>
+			<Pressable
+				accessibilityRole="button"
+				disabled={busy}
+				style={({ pressed }) => [
+					styles.button,
+					pressed || busy ? styles.buttonPressed : null,
+				]}
+				onPress={onEnd}
+			>
+				<Text style={styles.buttonText}>End</Text>
+			</Pressable>
+		</View>
 	);
 }
 

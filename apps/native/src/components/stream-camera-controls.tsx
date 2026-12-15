@@ -1,6 +1,14 @@
 import * as UI from "@expo/ui";
 import { useEffect, useState } from "react";
-import { Linking, Pressable, ScrollView, Text, View } from "react-native";
+import {
+	Linking,
+	Pressable,
+	ScrollView,
+	type StyleProp,
+	Text,
+	View,
+	type ViewStyle,
+} from "react-native";
 import { type Edge, SafeAreaView } from "react-native-safe-area-context";
 import type {
 	BondingMode,
@@ -43,52 +51,7 @@ function formatElapsed(milliseconds: number): string {
 const TOP_BOTTOM_EDGES: Edge[] = ["top", "bottom"];
 const HINGED_EDGES: Edge[] = ["top", "bottom", "left", "right"];
 
-export function StreamCameraControls({
-	activeMicrophoneName,
-	actionPending,
-	audioMuted,
-	audioTier,
-	audioWarning,
-	bondingMode,
-	cameraSwitchDisabled,
-	cameras,
-	chatVisible,
-	configuration,
-	destinationError,
-	destinationHint,
-	destinationStatus,
-	errorCode,
-	exposureBias,
-	focusExposureLocked,
-	hinged,
-	imageStabilizationActive,
-	linkStats,
-	linkStatsFresh,
-	message,
-	onEditUrl,
-	onExitPreview,
-	onFocusAt,
-	onFlipCamera,
-	onOpenInfo,
-	onOpenSettings,
-	onSelectZoom,
-	onSetExposureBias,
-	onToggleFocusExposureLock,
-	obsControl,
-	onToggleMute,
-	onToggleOrientation,
-	onToggleStream,
-	orientationButtonHidden = false,
-	qualityFallbackRecommended,
-	reconnectStartedAt,
-	selectedZoom,
-	signedIn,
-	state,
-	streaming,
-	streamUrl,
-	streamStartedAt,
-	videoBitrateCeilingKbps,
-}: {
+export type StreamCameraControlsProps = {
 	activeMicrophoneName: string;
 	actionPending: boolean;
 	audioMuted: boolean;
@@ -137,24 +100,476 @@ export function StreamCameraControls({
 	streamUrl: string | null;
 	streamStartedAt?: number;
 	videoBitrateCeilingKbps: number | undefined;
-}) {
+};
+
+/** Elapsed stream and reconnect time, ticking once a second while either runs. */
+export function useStreamClock(
+	streamStartedAt: number | undefined,
+	reconnectStartedAt: number | undefined,
+) {
 	const [now, setNow] = useState(Date.now());
-	const [previewSize, setPreviewSize] = useState({ height: 0, width: 0 });
 	useEffect(() => {
 		if (!streamStartedAt && !reconnectStartedAt) return;
 		setNow(Date.now());
 		const interval = setInterval(() => setNow(Date.now()), 1_000);
 		return () => clearInterval(interval);
 	}, [reconnectStartedAt, streamStartedAt]);
+	return {
+		elapsed: streamStartedAt ? formatElapsed(now - streamStartedAt) : undefined,
+		reconnectElapsed: reconnectStartedAt
+			? formatElapsed(now - reconnectStartedAt)
+			: undefined,
+	};
+}
+
+/** Tap to focus and expose; reports the tap as a fraction of its own size. */
+export function FocusSurface({
+	onFocusAt,
+}: {
+	onFocusAt: (x: number, y: number) => void;
+}) {
+	const [previewSize, setPreviewSize] = useState({ height: 0, width: 0 });
+	return (
+		<Pressable
+			accessibilityHint="Tap to focus and expose at that point"
+			accessibilityLabel="Camera preview"
+			onLayout={({ nativeEvent }) => setPreviewSize(nativeEvent.layout)}
+			onPress={({ nativeEvent }) => {
+				if (!previewSize.width || !previewSize.height) return;
+				onFocusAt(
+					nativeEvent.locationX / previewSize.width,
+					nativeEvent.locationY / previewSize.height,
+				);
+			}}
+			style={styles.focusSurface}
+		/>
+	);
+}
+
+export function StatusPill({ state }: { state: StreamState }) {
+	return (
+		<View accessibilityLabel={STATE_LABELS[state]} style={styles.statusPill}>
+			<View style={[styles.statusDot, state === "live" && styles.liveDot]} />
+			<Text style={styles.statusText}>{STATE_LABELS[state]}</Text>
+		</View>
+	);
+}
+
+export function IndicatorPill({
+	audioMuted,
+	audioTier,
+	bondingMode,
+	chatVisible,
+	errorCode,
+	stabilized,
+}: {
+	audioMuted: boolean;
+	audioTier: AudioTier;
+	bondingMode: BondingMode;
+	chatVisible: boolean;
+	errorCode?: string;
+	stabilized: boolean;
+}) {
+	return (
+		<View style={styles.indicatorPill}>
+			<View
+				accessibilityLabel={`Microphone ${AUDIO_TIER_LABELS[audioTier]}`}
+				style={styles.micMeter}
+			>
+				{([1, 2, 3] as const).map((bar) => (
+					<View
+						key={bar}
+						style={[
+							styles.micBar,
+							{
+								backgroundColor:
+									audioTier >= bar
+										? AUDIO_TIER_COLORS[audioTier]
+										: "rgba(255,255,255,0.28)",
+								height: 3 + bar * 3,
+							},
+						]}
+					/>
+				))}
+			</View>
+			{stabilized ? <Text style={styles.featureBadge}>STAB</Text> : null}
+			{chatVisible ? <Text style={styles.featureBadge}>CHAT</Text> : null}
+			{audioMuted ? <Text style={styles.mutedBadge}>MUTED</Text> : null}
+			{bondingMode !== "off" ? (
+				<Text style={styles.featureBadge}>
+					{errorCode === "link-degraded" ? "1 LINK" : "BOND"}
+				</Text>
+			) : null}
+		</View>
+	);
+}
+
+/** Info (signed in) and Settings, as siblings for the caller's row. */
+export function SheetButtons({
+	onOpenInfo,
+	onOpenSettings,
+	signedIn,
+}: {
+	onOpenInfo: () => void;
+	onOpenSettings: () => void;
+	signedIn: boolean;
+}) {
+	return (
+		<>
+			{signedIn ? (
+				<Pressable
+					accessibilityRole="button"
+					onPress={onOpenInfo}
+					style={({ pressed }) => [
+						styles.settingsButton,
+						pressed && styles.buttonPressed,
+					]}
+				>
+					<Text style={styles.settingsButtonText}>Info</Text>
+				</Pressable>
+			) : null}
+			<Pressable
+				accessibilityRole="button"
+				onPress={onOpenSettings}
+				style={({ pressed }) => [
+					styles.settingsButton,
+					pressed && styles.buttonPressed,
+				]}
+			>
+				<Text style={styles.settingsButtonText}>Settings</Text>
+			</Pressable>
+		</>
+	);
+}
+
+/** Messages, destination state, warnings and recovery links, as siblings. */
+export function StreamNotices({
+	audioWarning,
+	destinationError,
+	destinationHint,
+	destinationStatus,
+	errorCode,
+	message,
+	onOpenSettings,
+	qualityFallbackRecommended,
+}: Pick<
+	StreamCameraControlsProps,
+	| "audioWarning"
+	| "destinationError"
+	| "destinationHint"
+	| "destinationStatus"
+	| "errorCode"
+	| "message"
+	| "onOpenSettings"
+	| "qualityFallbackRecommended"
+>) {
+	return (
+		<>
+			{message ? <Text style={styles.message}>{message}</Text> : null}
+			{destinationStatus ? (
+				<Text style={styles.destinationStatus}>{destinationStatus}</Text>
+			) : null}
+			{destinationHint ? (
+				<Pressable
+					accessibilityHint="Open Settings to add Twitch, Kick, or YouTube"
+					accessibilityRole="button"
+					onPress={onOpenSettings}
+				>
+					<Text style={styles.destinationStatus}>{destinationHint}</Text>
+				</Pressable>
+			) : null}
+			{destinationError ? (
+				<Pressable
+					accessibilityHint="Open destination settings to repair this output"
+					accessibilityRole="button"
+					onPress={onOpenSettings}
+					style={styles.destinationError}
+				>
+					<Text style={styles.destinationErrorText}>
+						Destination problem: {destinationError}. Stop, then open settings.
+					</Text>
+				</Pressable>
+			) : null}
+			{audioWarning ? (
+				<Text style={styles.audioWarning}>{audioWarning}</Text>
+			) : null}
+			{qualityFallbackRecommended ? (
+				<Pressable
+					accessibilityRole="button"
+					onPress={onOpenSettings}
+					style={styles.qualityRecommendation}
+				>
+					<Text style={styles.qualityRecommendationText}>
+						Connection cannot sustain this quality. Stop, then choose Reliable
+						720p30.
+					</Text>
+				</Pressable>
+			) : null}
+			{errorCode === "permission-denied" && !IS_WEB ? (
+				<Pressable
+					onPress={() => void Linking.openSettings()}
+					style={styles.settingsLink}
+				>
+					<Text style={styles.settingsLinkText}>Open Settings</Text>
+				</Pressable>
+			) : null}
+		</>
+	);
+}
+
+export function FormatLine({
+	configuration,
+	currentCamera,
+	onOpenSettings,
+}: {
+	configuration: VideoConfiguration;
+	currentCamera: CameraCapability | undefined;
+	onOpenSettings: () => void;
+}) {
+	return (
+		<Pressable
+			accessibilityHint="Change camera, resolution, and frame rate"
+			accessibilityRole="button"
+			onPress={onOpenSettings}
+		>
+			<Text style={styles.format}>
+				{currentCamera?.name ?? "Camera"} · {formatLabel(configuration)} ·{" "}
+				{configuration.fps} fps · {IS_WEB ? "WebRTC" : "SRT"}
+			</Text>
+		</Pressable>
+	);
+}
+
+export function ExposureControls({
+	exposureBias,
+	focusExposureLocked,
+	onSetExposureBias,
+	onToggleFocusExposureLock,
+}: Pick<
+	StreamCameraControlsProps,
+	| "exposureBias"
+	| "focusExposureLocked"
+	| "onSetExposureBias"
+	| "onToggleFocusExposureLock"
+>) {
+	return (
+		<View style={styles.exposureControls}>
+			<Pressable
+				accessibilityRole="button"
+				onPress={onToggleFocusExposureLock}
+				style={styles.focusLockButton}
+			>
+				<Text style={styles.focusLockText}>
+					{focusExposureLocked ? "AE/AF LOCK" : "LOCK AE/AF"}
+				</Text>
+			</Pressable>
+			<UI.Host matchContents={{ vertical: true }} style={{ width: "100%" }}>
+				<UI.Slider
+					max={3}
+					min={-3}
+					step={0.1}
+					value={exposureBias}
+					onValueChange={onSetExposureBias}
+				/>
+			</UI.Host>
+			<Text style={styles.exposureLabel}>
+				Exposure {exposureBias > 0 ? "+" : ""}
+				{exposureBias.toFixed(1)}
+			</Text>
+		</View>
+	);
+}
+
+export function ZoomControls({
+	camera,
+	disabled,
+	onSelectZoom,
+	selectedZoom,
+}: {
+	camera: CameraCapability;
+	disabled: boolean;
+	onSelectZoom: (level: number) => void;
+	selectedZoom: number;
+}) {
+	return (
+		<View accessibilityRole="toolbar" style={styles.zoomControls}>
+			{camera.zoomLevels.map((level) => (
+				<ZoomButton
+					disabled={disabled}
+					key={level}
+					level={level}
+					onPress={() => onSelectZoom(level)}
+					selected={Math.abs(level - selectedZoom) < 0.051}
+				/>
+			))}
+		</View>
+	);
+}
+
+/** Camera switch, mute and go live or stop, as siblings for the caller's row. */
+export function CoreTransport({
+	actionPending,
+	audioMuted,
+	cameraSwitchDisabled,
+	cameras,
+	liveButtonStyle,
+	onFlipCamera,
+	onToggleMute,
+	onToggleStream,
+	state,
+	streaming,
+	streamUrl,
+}: Pick<
+	StreamCameraControlsProps,
+	| "actionPending"
+	| "audioMuted"
+	| "cameraSwitchDisabled"
+	| "cameras"
+	| "onFlipCamera"
+	| "onToggleMute"
+	| "onToggleStream"
+	| "state"
+	| "streaming"
+	| "streamUrl"
+> & { liveButtonStyle?: StyleProp<ViewStyle> }) {
+	return (
+		<>
+			{cameras.length > 1 ? (
+				<Pressable
+					accessibilityLabel="Flip camera"
+					accessibilityRole="button"
+					disabled={cameraSwitchDisabled}
+					onPress={onFlipCamera}
+					style={({ pressed }) => [
+						styles.roundButton,
+						cameraSwitchDisabled && styles.actionDisabled,
+						pressed && styles.buttonPressed,
+					]}
+				>
+					<Text style={styles.roundButtonIcon}>⇄</Text>
+				</Pressable>
+			) : null}
+			<Pressable
+				accessibilityLabel={
+					audioMuted ? "Unmute microphone" : "Mute microphone"
+				}
+				accessibilityRole="button"
+				onPress={onToggleMute}
+				style={({ pressed }) => [
+					styles.roundButton,
+					audioMuted && styles.mutedButton,
+					pressed && styles.buttonPressed,
+				]}
+			>
+				<Text style={styles.micButtonText}>{audioMuted ? "M" : "MIC"}</Text>
+			</Pressable>
+			<Pressable
+				accessibilityHint={
+					streamUrl ? undefined : "Add an SRT URL before going live"
+				}
+				accessibilityLabel={streaming ? "Stop streaming" : "Go live"}
+				accessibilityRole="button"
+				disabled={
+					actionPending || state === "stopping" || state === "preparing"
+				}
+				onPress={onToggleStream}
+				style={({ pressed }) => [
+					styles.liveButton,
+					liveButtonStyle,
+					actionPending && styles.actionDisabled,
+					streaming && styles.stopButton,
+					pressed && styles.buttonPressed,
+				]}
+			>
+				<View
+					style={[styles.liveButtonIcon, streaming && styles.stopButtonIcon]}
+				/>
+				<Text style={styles.liveButtonText}>
+					{streaming ? "Stop" : "Go Live"}
+				</Text>
+			</Pressable>
+		</>
+	);
+}
+
+/** Add URL, and Exit preview when signed out. Shown only without a URL. */
+export function UrlActions({
+	onEditUrl,
+	onExitPreview,
+	signedIn,
+}: {
+	onEditUrl: () => void;
+	onExitPreview: () => void;
+	signedIn: boolean;
+}) {
+	return (
+		<View style={styles.urlActions}>
+			<Pressable accessibilityRole="button" onPress={onEditUrl}>
+				<Text style={styles.urlAction}>Add URL</Text>
+			</Pressable>
+			{/* Signed in there is nothing to exit to: this screen is the app. */}
+			{signedIn ? null : (
+				<Pressable accessibilityRole="button" onPress={onExitPreview}>
+					<Text style={styles.urlAction}>Exit preview</Text>
+				</Pressable>
+			)}
+		</View>
+	);
+}
+
+export function StreamCameraControls({
+	activeMicrophoneName,
+	actionPending,
+	audioMuted,
+	audioTier,
+	audioWarning,
+	bondingMode,
+	cameraSwitchDisabled,
+	cameras,
+	chatVisible,
+	configuration,
+	destinationError,
+	destinationHint,
+	destinationStatus,
+	errorCode,
+	exposureBias,
+	focusExposureLocked,
+	hinged,
+	imageStabilizationActive,
+	linkStats,
+	linkStatsFresh,
+	message,
+	onEditUrl,
+	onExitPreview,
+	onFocusAt,
+	onFlipCamera,
+	onOpenInfo,
+	onOpenSettings,
+	onSelectZoom,
+	onSetExposureBias,
+	onToggleFocusExposureLock,
+	obsControl,
+	onToggleMute,
+	onToggleOrientation,
+	onToggleStream,
+	orientationButtonHidden = false,
+	qualityFallbackRecommended,
+	reconnectStartedAt,
+	selectedZoom,
+	signedIn,
+	state,
+	streaming,
+	streamUrl,
+	streamStartedAt,
+	videoBitrateCeilingKbps,
+}: StreamCameraControlsProps) {
+	const { elapsed, reconnectElapsed } = useStreamClock(
+		streamStartedAt,
+		reconnectStartedAt,
+	);
 	const currentCamera = cameras.find(
 		({ id }) => id === configuration?.cameraId,
 	);
-	const elapsed = streamStartedAt
-		? formatElapsed(now - streamStartedAt)
-		: undefined;
-	const reconnectElapsed = reconnectStartedAt
-		? formatElapsed(now - reconnectStartedAt)
-		: undefined;
 	const imageStabilizationSupported = supportsImageStabilization(
 		currentCamera,
 		configuration,
@@ -162,94 +577,31 @@ export function StreamCameraControls({
 
 	return (
 		<View pointerEvents="box-none" style={styles.scrim}>
-			{!IS_WEB && configuration ? (
-				<Pressable
-					accessibilityHint="Tap to focus and expose at that point"
-					accessibilityLabel="Camera preview"
-					onLayout={({ nativeEvent }) => setPreviewSize(nativeEvent.layout)}
-					onPress={({ nativeEvent }) => {
-						if (!previewSize.width || !previewSize.height) return;
-						onFocusAt(
-							nativeEvent.locationX / previewSize.width,
-							nativeEvent.locationY / previewSize.height,
-						);
-					}}
-					style={styles.focusSurface}
-				/>
-			) : null}
+			{!IS_WEB && configuration ? <FocusSurface onFocusAt={onFocusAt} /> : null}
 			<SafeAreaView
 				edges={hinged ? HINGED_EDGES : TOP_BOTTOM_EDGES}
 				style={styles.controls}
 			>
 				<View style={styles.topBar}>
 					<View style={styles.statusCluster}>
-						<View
-							accessibilityLabel={STATE_LABELS[state]}
-							style={styles.statusPill}
-						>
-							<View
-								style={[styles.statusDot, state === "live" && styles.liveDot]}
-							/>
-							<Text style={styles.statusText}>{STATE_LABELS[state]}</Text>
-						</View>
-						<View style={styles.indicatorPill}>
-							<View
-								accessibilityLabel={`Microphone ${AUDIO_TIER_LABELS[audioTier]}`}
-								style={styles.micMeter}
-							>
-								{([1, 2, 3] as const).map((bar) => (
-									<View
-										key={bar}
-										style={[
-											styles.micBar,
-											{
-												backgroundColor:
-													audioTier >= bar
-														? AUDIO_TIER_COLORS[audioTier]
-														: "rgba(255,255,255,0.28)",
-												height: 3 + bar * 3,
-											},
-										]}
-									/>
-								))}
-							</View>
-							{imageStabilizationSupported && imageStabilizationActive ? (
-								<Text style={styles.featureBadge}>STAB</Text>
-							) : null}
-							{chatVisible ? (
-								<Text style={styles.featureBadge}>CHAT</Text>
-							) : null}
-							{audioMuted ? <Text style={styles.mutedBadge}>MUTED</Text> : null}
-							{bondingMode !== "off" ? (
-								<Text style={styles.featureBadge}>
-									{errorCode === "link-degraded" ? "1 LINK" : "BOND"}
-								</Text>
-							) : null}
-						</View>
+						<StatusPill state={state} />
+						<IndicatorPill
+							audioMuted={audioMuted}
+							audioTier={audioTier}
+							bondingMode={bondingMode}
+							chatVisible={chatVisible}
+							errorCode={errorCode}
+							stabilized={
+								imageStabilizationSupported && imageStabilizationActive
+							}
+						/>
 					</View>
 					<View style={styles.topBarButtons}>
-						{signedIn ? (
-							<Pressable
-								accessibilityRole="button"
-								onPress={onOpenInfo}
-								style={({ pressed }) => [
-									styles.settingsButton,
-									pressed && styles.buttonPressed,
-								]}
-							>
-								<Text style={styles.settingsButtonText}>Info</Text>
-							</Pressable>
-						) : null}
-						<Pressable
-							accessibilityRole="button"
-							onPress={onOpenSettings}
-							style={({ pressed }) => [
-								styles.settingsButton,
-								pressed && styles.buttonPressed,
-							]}
-						>
-							<Text style={styles.settingsButtonText}>Settings</Text>
-						</Pressable>
+						<SheetButtons
+							onOpenInfo={onOpenInfo}
+							onOpenSettings={onOpenSettings}
+							signedIn={signedIn}
+						/>
 					</View>
 				</View>
 
@@ -259,67 +611,22 @@ export function StreamCameraControls({
 						showsVerticalScrollIndicator={false}
 						style={styles.detailsScroll}
 					>
-						{message ? <Text style={styles.message}>{message}</Text> : null}
-						{destinationStatus ? (
-							<Text style={styles.destinationStatus}>{destinationStatus}</Text>
-						) : null}
-						{destinationHint ? (
-							<Pressable
-								accessibilityHint="Open Settings to add Twitch, Kick, or YouTube"
-								accessibilityRole="button"
-								onPress={onOpenSettings}
-							>
-								<Text style={styles.destinationStatus}>{destinationHint}</Text>
-							</Pressable>
-						) : null}
-						{destinationError ? (
-							<Pressable
-								accessibilityHint="Open destination settings to repair this output"
-								accessibilityRole="button"
-								onPress={onOpenSettings}
-								style={styles.destinationError}
-							>
-								<Text style={styles.destinationErrorText}>
-									Destination problem: {destinationError}. Stop, then open
-									settings.
-								</Text>
-							</Pressable>
-						) : null}
-						{audioWarning ? (
-							<Text style={styles.audioWarning}>{audioWarning}</Text>
-						) : null}
-						{qualityFallbackRecommended ? (
-							<Pressable
-								accessibilityRole="button"
-								onPress={onOpenSettings}
-								style={styles.qualityRecommendation}
-							>
-								<Text style={styles.qualityRecommendationText}>
-									Connection cannot sustain this quality. Stop, then choose
-									Reliable 720p30.
-								</Text>
-							</Pressable>
-						) : null}
-						{errorCode === "permission-denied" && !IS_WEB ? (
-							<Pressable
-								onPress={() => void Linking.openSettings()}
-								style={styles.settingsLink}
-							>
-								<Text style={styles.settingsLinkText}>Open Settings</Text>
-							</Pressable>
-						) : null}
+						<StreamNotices
+							audioWarning={audioWarning}
+							destinationError={destinationError}
+							destinationHint={destinationHint}
+							destinationStatus={destinationStatus}
+							errorCode={errorCode}
+							message={message}
+							onOpenSettings={onOpenSettings}
+							qualityFallbackRecommended={qualityFallbackRecommended}
+						/>
 						{configuration ? (
-							<Pressable
-								accessibilityHint="Change camera, resolution, and frame rate"
-								accessibilityRole="button"
-								onPress={onOpenSettings}
-							>
-								<Text style={styles.format}>
-									{currentCamera?.name ?? "Camera"} ·{" "}
-									{formatLabel(configuration)} · {configuration.fps} fps ·{" "}
-									{IS_WEB ? "WebRTC" : "SRT"}
-								</Text>
-							</Pressable>
+							<FormatLine
+								configuration={configuration}
+								currentCamera={currentCamera}
+								onOpenSettings={onOpenSettings}
+							/>
 						) : null}
 						{state === "live" || state === "reconnecting" ? (
 							<Text style={styles.streamDuration}>
@@ -330,33 +637,12 @@ export function StreamCameraControls({
 							<Text style={styles.microphoneName}>{activeMicrophoneName}</Text>
 						)}
 						{!IS_WEB && configuration ? (
-							<View style={styles.exposureControls}>
-								<Pressable
-									accessibilityRole="button"
-									onPress={onToggleFocusExposureLock}
-									style={styles.focusLockButton}
-								>
-									<Text style={styles.focusLockText}>
-										{focusExposureLocked ? "AE/AF LOCK" : "LOCK AE/AF"}
-									</Text>
-								</Pressable>
-								<UI.Host
-									matchContents={{ vertical: true }}
-									style={{ width: "100%" }}
-								>
-									<UI.Slider
-										max={3}
-										min={-3}
-										step={0.1}
-										value={exposureBias}
-										onValueChange={onSetExposureBias}
-									/>
-								</UI.Host>
-								<Text style={styles.exposureLabel}>
-									Exposure {exposureBias > 0 ? "+" : ""}
-									{exposureBias.toFixed(1)}
-								</Text>
-							</View>
+							<ExposureControls
+								exposureBias={exposureBias}
+								focusExposureLocked={focusExposureLocked}
+								onSetExposureBias={onSetExposureBias}
+								onToggleFocusExposureLock={onToggleFocusExposureLock}
+							/>
 						) : null}
 						<LinkStatsHud
 							linkStats={linkStats}
@@ -365,78 +651,27 @@ export function StreamCameraControls({
 							videoBitrateCeilingKbps={videoBitrateCeilingKbps}
 						/>
 						{currentCamera && !IS_WEB ? (
-							<View accessibilityRole="toolbar" style={styles.zoomControls}>
-								{currentCamera.zoomLevels.map((level) => (
-									<ZoomButton
-										disabled={cameraSwitchDisabled}
-										key={level}
-										level={level}
-										onPress={() => onSelectZoom(level)}
-										selected={Math.abs(level - selectedZoom) < 0.051}
-									/>
-								))}
-							</View>
+							<ZoomControls
+								camera={currentCamera}
+								disabled={cameraSwitchDisabled}
+								onSelectZoom={onSelectZoom}
+								selectedZoom={selectedZoom}
+							/>
 						) : null}
 					</ScrollView>
 					<View style={styles.mainActions}>
-						{cameras.length > 1 ? (
-							<Pressable
-								accessibilityLabel="Flip camera"
-								accessibilityRole="button"
-								disabled={cameraSwitchDisabled}
-								onPress={onFlipCamera}
-								style={({ pressed }) => [
-									styles.roundButton,
-									cameraSwitchDisabled && styles.actionDisabled,
-									pressed && styles.buttonPressed,
-								]}
-							>
-								<Text style={styles.roundButtonIcon}>⇄</Text>
-							</Pressable>
-						) : null}
-						<Pressable
-							accessibilityLabel={
-								audioMuted ? "Unmute microphone" : "Mute microphone"
-							}
-							accessibilityRole="button"
-							onPress={onToggleMute}
-							style={({ pressed }) => [
-								styles.roundButton,
-								audioMuted && styles.mutedButton,
-								pressed && styles.buttonPressed,
-							]}
-						>
-							<Text style={styles.micButtonText}>
-								{audioMuted ? "M" : "MIC"}
-							</Text>
-						</Pressable>
-						<Pressable
-							accessibilityHint={
-								streamUrl ? undefined : "Add an SRT URL before going live"
-							}
-							accessibilityLabel={streaming ? "Stop streaming" : "Go live"}
-							accessibilityRole="button"
-							disabled={
-								actionPending || state === "stopping" || state === "preparing"
-							}
-							onPress={onToggleStream}
-							style={({ pressed }) => [
-								styles.liveButton,
-								actionPending && styles.actionDisabled,
-								streaming && styles.stopButton,
-								pressed && styles.buttonPressed,
-							]}
-						>
-							<View
-								style={[
-									styles.liveButtonIcon,
-									streaming && styles.stopButtonIcon,
-								]}
-							/>
-							<Text style={styles.liveButtonText}>
-								{streaming ? "Stop" : "Go Live"}
-							</Text>
-						</Pressable>
+						<CoreTransport
+							actionPending={actionPending}
+							audioMuted={audioMuted}
+							cameraSwitchDisabled={cameraSwitchDisabled}
+							cameras={cameras}
+							onFlipCamera={onFlipCamera}
+							onToggleMute={onToggleMute}
+							onToggleStream={onToggleStream}
+							state={state}
+							streaming={streaming}
+							streamUrl={streamUrl}
+						/>
 						{!IS_WEB && orientationButtonHidden ? (
 							<View
 								accessibilityElementsHidden
@@ -460,17 +695,11 @@ export function StreamCameraControls({
 					</View>
 					{signedIn ? <ObsControls control={obsControl} /> : null}
 					{streamUrl ? null : (
-						<View style={styles.urlActions}>
-							<Pressable accessibilityRole="button" onPress={onEditUrl}>
-								<Text style={styles.urlAction}>Add URL</Text>
-							</Pressable>
-							{/* Signed in there is nothing to exit to: this screen is the app. */}
-							{signedIn ? null : (
-								<Pressable accessibilityRole="button" onPress={onExitPreview}>
-									<Text style={styles.urlAction}>Exit preview</Text>
-								</Pressable>
-							)}
-						</View>
+						<UrlActions
+							onEditUrl={onEditUrl}
+							onExitPreview={onExitPreview}
+							signedIn={signedIn}
+						/>
 					)}
 				</View>
 			</SafeAreaView>

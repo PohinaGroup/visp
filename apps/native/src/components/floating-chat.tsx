@@ -98,6 +98,67 @@ function keyedBadges(badges: ChatBadge[]) {
 	});
 }
 
+/** One chat message: provider chip, badges, sender and fragments. */
+export function ChatMessageRow({ message }: { message: VisibleChatMessage }) {
+	return (
+		<View style={{ opacity: message.opacity }}>
+			<View
+				style={{
+					alignItems: "center",
+					flexDirection: "row",
+					gap: 4,
+				}}
+			>
+				<View
+					style={{
+						alignItems: "center",
+						backgroundColor: PROVIDER_CHIP[message.provider].background,
+						borderRadius: 4,
+						height: 14,
+						justifyContent: "center",
+						width: 14,
+					}}
+				>
+					<Text
+						style={{
+							color: PROVIDER_CHIP[message.provider].foreground,
+							fontSize: 8,
+							fontWeight: "900",
+						}}
+					>
+						{PROVIDER_PRESENTATION[message.provider].initial}
+					</Text>
+				</View>
+				{keyedBadges(message.sender.badges).map(({ badge, key }) => (
+					<Badge badge={badge} key={`${message.id}:${key}`} />
+				))}
+				<Text
+					numberOfLines={1}
+					style={{
+						color: message.sender.color,
+						flexShrink: 1,
+						fontSize: 13,
+						fontWeight: "800",
+					}}
+				>
+					{message.sender.name}
+				</Text>
+			</View>
+			<View
+				style={{
+					alignItems: "center",
+					flexDirection: "row",
+					flexWrap: "wrap",
+				}}
+			>
+				{keyedFragments(message.fragments).map(({ fragment, key }) => (
+					<Fragment fragment={fragment} key={`${message.id}:${key}`} />
+				))}
+			</View>
+		</View>
+	);
+}
+
 type Insets = { top: number; right: number; bottom: number; left: number };
 type Rect = { x: number; y: number; width: number; height: number };
 type FloatingChatProps = {
@@ -240,64 +301,10 @@ function FloatingChatBox({
 				]}
 			>
 				{messages.map((message) => (
-					<View
+					<ChatMessageRow
 						key={`${message.provider}-${message.id}`}
-						style={{ opacity: message.opacity }}
-					>
-						<View
-							style={{
-								alignItems: "center",
-								flexDirection: "row",
-								gap: 4,
-							}}
-						>
-							<View
-								style={{
-									alignItems: "center",
-									backgroundColor: PROVIDER_CHIP[message.provider].background,
-									borderRadius: 4,
-									height: 14,
-									justifyContent: "center",
-									width: 14,
-								}}
-							>
-								<Text
-									style={{
-										color: PROVIDER_CHIP[message.provider].foreground,
-										fontSize: 8,
-										fontWeight: "900",
-									}}
-								>
-									{PROVIDER_PRESENTATION[message.provider].initial}
-								</Text>
-							</View>
-							{keyedBadges(message.sender.badges).map(({ badge, key }) => (
-								<Badge badge={badge} key={`${message.id}:${key}`} />
-							))}
-							<Text
-								numberOfLines={1}
-								style={{
-									color: message.sender.color,
-									flexShrink: 1,
-									fontSize: 13,
-									fontWeight: "800",
-								}}
-							>
-								{message.sender.name}
-							</Text>
-						</View>
-						<View
-							style={{
-								alignItems: "center",
-								flexDirection: "row",
-								flexWrap: "wrap",
-							}}
-						>
-							{keyedFragments(message.fragments).map(({ fragment, key }) => (
-								<Fragment fragment={fragment} key={`${message.id}:${key}`} />
-							))}
-						</View>
-					</View>
+						message={message}
+					/>
 				))}
 			</Animated.View>
 		</GestureDetector>

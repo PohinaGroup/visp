@@ -60,6 +60,26 @@ export function DirectViewerOverlay({
 	providers: DirectProvider[];
 }) {
 	if (!active || providers.length === 0) return null;
+
+	return (
+		<SafeAreaView
+			edges={hinged ? HINGED_EDGES : TOP_EDGES}
+			pointerEvents="none"
+			style={styles.layer}
+		>
+			<DirectViewerPill counts={counts} providers={providers} />
+		</SafeAreaView>
+	);
+}
+
+/** Viewer counts per platform, without the overlay layer. */
+export function DirectViewerPill({
+	counts,
+	providers,
+}: {
+	counts: Record<DirectProvider, number | null>;
+	providers: DirectProvider[];
+}) {
 	const accessibilityLabel = providers
 		.map((provider) => {
 			const count = counts[provider];
@@ -68,39 +88,33 @@ export function DirectViewerOverlay({
 		.join(", ");
 
 	return (
-		<SafeAreaView
-			edges={hinged ? HINGED_EDGES : TOP_EDGES}
-			pointerEvents="none"
-			style={styles.layer}
+		<View
+			accessibilityLabel={accessibilityLabel}
+			accessibilityLiveRegion="polite"
+			accessible
+			style={styles.pill}
 		>
-			<View
-				accessibilityLabel={accessibilityLabel}
-				accessibilityLiveRegion="polite"
-				accessible
-				style={styles.pill}
-			>
-				{providers.map((provider) => (
-					<View key={provider} style={styles.provider}>
-						<View
+			{providers.map((provider) => (
+				<View key={provider} style={styles.provider}>
+					<View
+						style={[
+							styles.providerChip,
+							{ backgroundColor: PROVIDER_CHIP[provider].background },
+						]}
+					>
+						<Text
 							style={[
-								styles.providerChip,
-								{ backgroundColor: PROVIDER_CHIP[provider].background },
+								styles.providerText,
+								{ color: PROVIDER_CHIP[provider].foreground },
 							]}
 						>
-							<Text
-								style={[
-									styles.providerText,
-									{ color: PROVIDER_CHIP[provider].foreground },
-								]}
-							>
-								{PROVIDER_PRESENTATION[provider].initial}
-							</Text>
-						</View>
-						<Text style={styles.count}>{counts[provider] ?? "—"}</Text>
+							{PROVIDER_PRESENTATION[provider].initial}
+						</Text>
 					</View>
-				))}
-			</View>
-		</SafeAreaView>
+					<Text style={styles.count}>{counts[provider] ?? "—"}</Text>
+				</View>
+			))}
+		</View>
 	);
 }
 
