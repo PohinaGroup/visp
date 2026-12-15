@@ -6,11 +6,11 @@
 - **F3:** `lockAsync` never rejects, but on the inner display PORTRAIT_UP resolves without rotating. A resolved lock does not prove a rotation happened, so check the window size afterwards.
 - **F4:** Use the window scene's interface orientation, which always held a real value open and closed. Do not use `UIDevice.orientation`, which disagreed with the interface in most frames.
 - **F5, resolution:** back and front each resolve to a device in every captured pose. This does not show which way the Front Camera faces when the phone is open (see F5).
-- **F5, interruption on fold:** unknown for the front camera. A live rear-camera session was not interrupted by two folds and two unfolds in landscape (all counters 0).
+- **F5, interruption on fold:** the front camera is not interrupted by a fold (phase 1 device round). A live rear-camera session was not interrupted by two folds and two unfolds in landscape (all counters 0).
 - **F6:** In round 2, with the rear camera, fold and unfold neither detached the camera view nor triggered the background stop, idle or live. A live stream stayed live across two folds and two unfolds in landscape. This is not shown for the front camera or for live folds into portrait.
 - **F7:** `ArrangementView` split works in the three poses captured. Each pane settles to one rect per pose. When closed only Primary is shown. When half-open in portrait, the split sits on the fold division, with Primary above and Secondary below at unequal sizes. That the split follows the fold is inferred from matching coordinates.
 - **F8:** The app already uses the scene lifecycle.
-- **F9:** Unresolved. The pocket-controls decision cannot be taken from phase 0. It needs one capture of the live overlay on the outer display in portrait with no debug panel. Whatever the label, system chrome already clips app controls on the outer display (D2, D3).
+- **F9:** On the outer display in portrait while live, the app's controls do not overlap each other (phase 1 device round). Chat and alerts were not on screen, so crowding with those is not checked. Whatever the label, system chrome already clips app controls on the outer display (D2, D3).
 
 ## Sources
 
@@ -442,7 +442,9 @@ The stream went live from the inner display in landscape between `r2-f08-d2` (id
 
 ## Phase 1 device round (2026-12-15)
 
-One recording on the real Duo, 11:42:11 to 11:43:27, with the phase 1 build at `1728ce6` plus the measuring panel, built on Xcode 27.3. Frames are named `p1-fNN-d1` (outer display) and `p1-fNN-d2` (inner display). This round closes three items from "Not captured" and checks the task 7 fix.
+One recording on the real Duo, 11:42:11 to 11:43:27, with the phase 1 build at `1728ce6` plus the measuring panel, built on Xcode 27.3. Frames are named `p1-fNN-d1` (outer display) and `p1-fNN-d2` (inner display). This round closes two items from "Not captured" and checks the task 7 fix.
+
+The rotate button is hidden on the inner display from this branch on, because the lock resolves without rotating there (F3); the tap itself was never observed (C1).
 
 ### Front camera across a fold (closes F5)
 
@@ -457,6 +459,10 @@ One recording on the real Duo, 11:42:11 to 11:43:27, with the phase 1 build at `
 - `back` resolved to `Back Dual Wide Camera` and showed the room in every pose, here and in phase 0.
 - The direction coordinator still reports an empty forward list (`p1-f15-d1`), so it would add nothing.
 - This meets the plan's skip condition for task 6. Not checked: the front camera in the half-open pose.
+
+### Task 8: skipped
+
+Task 8 is skipped: there is no detach and no background stop across folds (F6), and the front camera now shows the same (see "Front camera across a fold").
 
 ### Insets with the vertical status rail turned off
 
