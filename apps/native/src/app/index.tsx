@@ -963,7 +963,7 @@ export default function Index() {
 
 	const cycleOutputShape = useCallback(() => {
 		if (isStreamSession(state)) {
-			showToast("You cannot change orientation during stream");
+			showToast("You cannot change the stream shape during a stream");
 			return;
 		}
 		setOutputShape(nextOutputShape);
@@ -1505,6 +1505,8 @@ export default function Index() {
 					actionPending={preflighting}
 					audioMuted={audioMuted}
 					audioTier={audioTier}
+					audioWarning={controlProps.audioWarning}
+					destinationError={controlProps.destinationError}
 					liveStartedAt={liveStartedAt}
 					obsScene={
 						session && obsControl.status?.configured
@@ -1512,8 +1514,10 @@ export default function Index() {
 							: null
 					}
 					onExpand={() => setPocketExpanded(true)}
+					onOpenSettings={controlProps.onOpenSettings}
 					onToggleMute={controlProps.onToggleMute}
 					onToggleStream={controlProps.onToggleStream}
+					qualityFallbackRecommended={controlProps.qualityFallbackRecommended}
 					reconnectStartedAt={reconnectStartedAt}
 					state={state}
 					streamUrl={streamUrl}

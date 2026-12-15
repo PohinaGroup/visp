@@ -273,6 +273,7 @@ export function StreamNotices({
 	message,
 	onOpenSettings,
 	qualityFallbackRecommended,
+	warningsOnly = false,
 }: Pick<
 	StreamCameraControlsProps,
 	| "audioWarning"
@@ -283,14 +284,19 @@ export function StreamNotices({
 	| "message"
 	| "onOpenSettings"
 	| "qualityFallbackRecommended"
->) {
+> & {
+	/** Only the warnings: the destination error, the microphone and the quality fallback. */
+	warningsOnly?: boolean;
+}) {
 	return (
 		<>
-			{message ? <Text style={styles.message}>{message}</Text> : null}
-			{destinationStatus ? (
+			{message && !warningsOnly ? (
+				<Text style={styles.message}>{message}</Text>
+			) : null}
+			{destinationStatus && !warningsOnly ? (
 				<Text style={styles.destinationStatus}>{destinationStatus}</Text>
 			) : null}
-			{destinationHint ? (
+			{destinationHint && !warningsOnly ? (
 				<Pressable
 					accessibilityHint="Open Settings to add Twitch, Kick, or YouTube"
 					accessibilityRole="button"
@@ -326,7 +332,7 @@ export function StreamNotices({
 					</Text>
 				</Pressable>
 			) : null}
-			{errorCode === "permission-denied" && !IS_WEB ? (
+			{errorCode === "permission-denied" && !IS_WEB && !warningsOnly ? (
 				<Pressable
 					onPress={() => void Linking.openSettings()}
 					style={styles.settingsLink}

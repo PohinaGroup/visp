@@ -11,6 +11,7 @@ import {
 	CoreTransport,
 	IndicatorPill,
 	StatusPill,
+	StreamNotices,
 	useStreamClock,
 } from "./stream-camera-controls";
 import { streamScreenStyles as styles } from "./stream-screen.styles";
@@ -23,11 +24,15 @@ export type PocketControlsProps = {
 	actionPending: boolean;
 	audioMuted: boolean;
 	audioTier: AudioTier;
+	audioWarning?: string;
+	destinationError?: string;
 	liveStartedAt?: number;
 	obsScene: string | null;
 	onExpand: () => void;
+	onOpenSettings: () => void;
 	onToggleMute: () => void;
 	onToggleStream: () => void;
+	qualityFallbackRecommended: boolean;
 	reconnectStartedAt?: number;
 	state: StreamState;
 	streamUrl: string | null;
@@ -47,11 +52,15 @@ export function PocketControls({
 	actionPending,
 	audioMuted,
 	audioTier,
+	audioWarning,
+	destinationError,
 	liveStartedAt,
 	obsScene,
 	onExpand,
+	onOpenSettings,
 	onToggleMute,
 	onToggleStream,
+	qualityFallbackRecommended,
 	reconnectStartedAt,
 	state,
 	streamUrl,
@@ -76,10 +85,12 @@ export function PocketControls({
 						/>
 					</View>
 					{state === "live" || state === "reconnecting" ? (
-						<Text style={styles.streamDuration}>
-							{elapsed ? `Stream ${elapsed}` : "Starting stream"}
-							{reconnectElapsed ? ` · Reconnecting ${reconnectElapsed}` : ""}
-						</Text>
+						<View style={styles.indicatorPill}>
+							<Text style={styles.streamDuration}>
+								{elapsed ? `Stream ${elapsed}` : "Starting stream"}
+								{reconnectElapsed ? ` · Reconnecting ${reconnectElapsed}` : ""}
+							</Text>
+						</View>
 					) : null}
 					<View style={local.facts}>
 						{viewers.active && viewers.providers.length > 0 ? (
@@ -98,6 +109,15 @@ export function PocketControls({
 								</Text>
 							</View>
 						) : null}
+					</View>
+					<View style={local.warnings}>
+						<StreamNotices
+							audioWarning={audioWarning}
+							destinationError={destinationError}
+							onOpenSettings={onOpenSettings}
+							qualityFallbackRecommended={qualityFallbackRecommended}
+							warningsOnly
+						/>
 					</View>
 				</View>
 				<View style={styles.mainActions}>
@@ -164,4 +184,5 @@ const local = StyleSheet.create({
 		gap: 8,
 	},
 	top: { alignItems: "flex-start", gap: 10, paddingTop: 8 },
+	warnings: { alignSelf: "stretch", gap: 8 },
 });
