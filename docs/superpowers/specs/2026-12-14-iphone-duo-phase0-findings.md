@@ -439,3 +439,50 @@ The stream went live from the inner display in landscape between `r2-f08-d2` (id
 - **Rotate button (C1).** No frame shows the rotate button tap on the inner display.
 - **Live lock value (C2).** No frame shows the `locked` value while live from the inner display.
 - **Out of scope by ruling:** Split View, upside-down portrait, and the opposite landscape direction on each display are not captured. Upside-down appears once by chance, in `r2-f34-d2`.
+
+## Phase 1 device round (2026-12-15)
+
+One recording on the real Duo, 11:42:11 to 11:43:27, with the phase 1 build at `1728ce6` plus the measuring panel, built on Xcode 27.3. Frames are named `p1-fNN-d1` (outer display) and `p1-fNN-d2` (inner display). This round closes three items from "Not captured" and checks the task 7 fix.
+
+### Front camera across a fold (closes F5)
+
+- The front camera was active from `p1-f10-d2` to `p1-f20-d1`: open, folded, open, folded, then live while folded.
+- The counters read `intr=1 end=1 rtErr=0 | win+1 win-0` in every one of those frames. They read the same in the rear-camera frames before the switch (`p1-f04-d2`, `bg 1/0`), so the one interruption came from an earlier trip to the background, not from a fold.
+- The preview kept showing a picture in every front-camera frame.
+- iOS does not interrupt a front-camera session on fold or unfold. The task 6 stop gate is cleared and task 8 stays skipped.
+
+### Cameras by facing: task 6 skipped
+
+- `front` resolved to `Front Camera | BuiltInWideAngleCamera` and showed the person holding the phone on the inner display (`p1-f10-d2`, `p1-f12-d2`) and on the outer display (`p1-f11-d1`, `p1-f15-d1`).
+- `back` resolved to `Back Dual Wide Camera` and showed the room in every pose, here and in phase 0.
+- The direction coordinator still reports an empty forward list (`p1-f15-d1`), so it would add nothing.
+- This meets the plan's skip condition for task 6. Not checked: the front camera in the half-open pose.
+
+### Insets with the vertical status rail turned off
+
+Task 7 sets `verticalBarBehaviorIOS="disabled"` on hinge devices. With it, the status bar runs along the top in every pose captured and the side insets are zero.
+
+| Pose | Safe insets | Occlusions | Frames |
+|---|---|---|---|
+| Open, inner, landscape 951x669 | t82 b34 l0 r0 | 807,0 144x82 | `p1-f04-d2`, `p1-f07-d2` |
+| Open, inner, portrait 669x951 | t82 b34 l0 r0 | 525,0 144x82 | `p1-f05-d2`, `p1-f06-d2` |
+| Folded, outer, portrait 466x678 | t82 b34 l0 r0 | 399.7,29.3 37x37 and 244.3,0 221.7x82 | `p1-f15-d1`, `p1-f16-d1` |
+
+- The fix works through the top inset, not the side insets. The `left` and `right` safe-area edges that task 7 adds are inert while the rail is off.
+- D1 is fixed: Settings sits below the status area on the inner display in landscape (`p1-f01-d2` to `p1-f03-d2`).
+- D2 is fixed: the whole top row is below the cutout and status bar on the outer display in portrait (`p1-f11-d1`, `p1-f15-d1` to `p1-f20-d1`).
+- D3 is not checked: no frame shows the outer display in landscape.
+
+### Live on the outer display in portrait (closes the F9 gap)
+
+Live with the front camera while folded, `Stream 0:00:02` to `0:00:10`, state `RELAY CONNECTED` (`p1-f17-d1` to `p1-f19-d1`).
+
+- The top row, the destination banner, the info line, the stats HUD, the zoom chip and the bottom row do not overlap each other, and nothing is under the cutout.
+- The only overlap is the measuring panel's own DBG button over the banner, which does not ship.
+- No chat or alerts were on screen, so crowding with those is still unknown.
+
+### Still not captured
+
+- The rotate button tap on the inner display (C1). The window turned to portrait and back between `p1-f04-d2` and `p1-f07-d2`, but no frame shows whether a tap or a physical turn caused it.
+- The outer display in landscape with the rail off (D3).
+- A stream sitting in `reconnecting` across folds (plan review focus 3).
