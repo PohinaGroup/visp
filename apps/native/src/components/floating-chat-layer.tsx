@@ -6,11 +6,13 @@ import { FloatingChat } from "./floating-chat";
 
 export function FloatingChatLayer({
 	disappearingMessages,
+	hinged,
 	messages,
 	onPositionChange,
 	position,
 }: {
 	disappearingMessages: boolean;
+	hinged: boolean;
 	messages: Array<ChatMessage & { receivedAt: number }>;
 	onPositionChange: (position: FloatingPosition) => void;
 	position: FloatingPosition;
@@ -20,6 +22,7 @@ export function FloatingChatLayer({
 	const visible = visibleChatMessages(messages, disappearingMessages, now);
 	return (
 		<FloatingChat
+			hinged={hinged}
 			messages={visible}
 			onPositionChange={onPositionChange}
 			position={position}

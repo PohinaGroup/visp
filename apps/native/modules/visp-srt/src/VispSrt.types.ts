@@ -155,6 +155,7 @@ export type VispSrtViewRef = {
 };
 
 export type VispSrtViewProps = {
+	hinged?: boolean;
 	onAudioLevel?: (event: { nativeEvent: AudioLevelEvent }) => void;
 	onStateChange?: (event: { nativeEvent: StreamStateEvent }) => void;
 	onStats?: (event: { nativeEvent: StreamStatsEvent }) => void;

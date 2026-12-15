@@ -18,6 +18,7 @@ let package = Package(
         "PictureInPictureCoordinator.swift",
       ],
       sources: [
+        "OutputOrientationPolicy.swift",
         "PreviewFramePolicy.swift",
         "RetryPolicy.swift",
         "StreamState.swift",

@@ -13,6 +13,7 @@ import {
 	useWindowDimensions,
 	View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
 	AudioInputCapability,
 	AudioLevelEvent,
@@ -74,8 +75,15 @@ import {
 	configureVideoCapture,
 	resolvePublishPathId,
 } from "../lib/configure-video-capture";
+import { useHingeDevice } from "../lib/hinge";
+import { showOrientationButton } from "../lib/hinge-state";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
+import {
+	isLandscapeOrientation,
+	lockCurrentOrientation,
+	restoreGeneralOrientationLock,
+} from "../lib/orientation-lock";
 import { IS_WEB } from "../lib/platform";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
@@ -99,30 +107,6 @@ import { useWatermark } from "../lib/use-watermark";
 
 const afterPaint = () =>
 	new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
-const isLandscapeOrientation = (orientation: ScreenOrientation.Orientation) =>
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
-
-async function lockCurrentOrientation() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT
-			? ScreenOrientation.OrientationLock.LANDSCAPE_LEFT
-			: orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT
-				? ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT
-				: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
-
-async function restoreGeneralOrientationLock() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		isLandscapeOrientation(orientation)
-			? ScreenOrientation.OrientationLock.LANDSCAPE
-			: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
 
 type StopChoice = "cancel" | "card" | "end";
 
@@ -230,6 +214,9 @@ function confirmHandover(message: string) {
 
 export default function Index() {
 	const window = useWindowDimensions();
+	const { hinged, status: hingeStatus } = useHingeDevice();
+	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
+	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
 	const attachCamera = useCallback((node: VispSrtViewRef | null) => {
@@ -836,7 +823,7 @@ export default function Index() {
 			}
 		} catch (error) {
 			if (restoreOrientationOnFailure) {
-				await restoreGeneralOrientationLock().catch(() => undefined);
+				await restoreGeneralOrientationLock();
 			}
 			showToast(
 				error instanceof Error
@@ -1270,8 +1257,12 @@ export default function Index() {
 	const streaming = isStreamSession(state);
 	return (
 		<View style={styles.container}>
-			<StatusBar style="light" />
+			<StatusBar
+				style="light"
+				verticalBarBehaviorIOS={hinged ? "disabled" : undefined}
+			/>
 			<VispSrtView
+				hinged={hinged}
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
@@ -1310,6 +1301,7 @@ export default function Index() {
 				errorCode={errorCode}
 				exposureBias={exposureBias}
 				focusExposureLocked={focusExposureLocked}
+				hinged={hinged}
 				imageStabilizationActive={imageStabilizationEnabled}
 				linkStats={linkStats}
 				linkStatsFresh={linkStatsFresh}
@@ -1330,6 +1322,7 @@ export default function Index() {
 				onToggleMute={() => void toggleMute()}
 				onToggleOrientation={() => void toggleOrientation()}
 				onToggleStream={() => void toggleStream()}
+				orientationButtonHidden={orientationButtonHidden}
 				qualityFallbackRecommended={qualityFallbackRecommended}
 				reconnectStartedAt={reconnectStartedAt}
 				selectedZoom={selectedZoom}
@@ -1344,10 +1337,12 @@ export default function Index() {
 			<DirectViewerOverlay
 				active={viewerActive}
 				counts={viewerCounts}
+				hinged={hinged}
 				providers={directProviders}
 			/>
 			<BrbHoldBanner
 				busy={preflighting}
+				hinged={hinged}
 				providers={streaming ? [] : holdingProviders}
 				onEnd={() => {
 					if (publishPathId) void endBrb(publishPathId);
@@ -1366,6 +1361,7 @@ export default function Index() {
 			{chatOverlayMode === "floating" ? (
 				<FloatingChatLayer
 					disappearingMessages={chatPreferences.disappearingMessages}
+					hinged={hinged}
 					messages={liveChat.messages}
 					onPositionChange={(position) =>
 						updateChatPreferences((current) => ({
@@ -1377,13 +1373,23 @@ export default function Index() {
 				/>
 			) : null}
 			{chatEnabled && chatPreferences.alerts ? (
-				<AlertBanner alerts={liveChat.alerts} />
+				<AlertBanner alerts={liveChat.alerts} hinged={hinged} />
 			) : null}
 			{toast ? (
 				<View
 					accessibilityLiveRegion="polite"
 					pointerEvents="none"
-					style={styles.toast}
+					style={
+						hinged
+							? [
+									styles.toast,
+									{
+										left: styles.toast.left + insets.left,
+										right: styles.toast.right + insets.right,
+									},
+								]
+							: styles.toast
+					}
 				>
 					<View style={styles.toastContent}>
 						{toast.spinning ? (

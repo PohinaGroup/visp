@@ -179,6 +179,15 @@ final class VispSrtView: ExpoView {
   let onAudioLevel = EventDispatcher()
   let onStats = EventDispatcher()
 
+  /// True on a device with a hinge (iPhone Duo). Gates Duo-only behaviour.
+  var hinged = false {
+    didSet {
+      // Returns early while a stream is live (lockedOrientation is set), so it
+      // can only re-pick the preview orientation.
+      if hinged != oldValue { applyVideoOrientationIfNeeded() }
+    }
+  }
+
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?
   private var backgroundCameraAccessEnabled = false
@@ -1737,24 +1746,41 @@ final class VispSrtView: ExpoView {
   }
 
   private func currentOrientation() -> AVCaptureVideoOrientation {
-    let layoutLandscape = bounds.width > bounds.height && bounds != .zero
-    if let interfaceOrientation = window?.windowScene?.interfaceOrientation,
-       let orientation = DeviceUtil.videoOrientation(by: interfaceOrientation) {
-      let interfaceLandscape =
-        orientation == .landscapeLeft || orientation == .landscapeRight
-      // Prefer interface orientation when it matches the laid-out aspect. After
-      // lockAsync, layout can update before UIDevice notifications fire.
-      if !layoutLandscape || interfaceLandscape {
-        return orientation
-      }
+    let interface = window?.windowScene.flatMap {
+      DeviceUtil.videoOrientation(by: $0.interfaceOrientation)
     }
-    if layoutLandscape {
-      return .landscapeRight
+    let resolved = OutputOrientationPolicy.resolve(
+      interface: interface.map(Self.outputOrientation(from:)),
+      boundsLandscape: bounds.width > bounds.height && bounds != .zero,
+      boundsPortrait: bounds.height > bounds.width,
+      device: DeviceUtil.videoOrientation(by: UIDevice.current.orientation)
+        .map(Self.outputOrientation(from:)),
+      hinged: hinged
+    )
+    return Self.videoOrientation(from: resolved)
+  }
+
+  private static func outputOrientation(from orientation: AVCaptureVideoOrientation)
+    -> OutputOrientation
+  {
+    switch orientation {
+    case .portrait: return .portrait
+    case .portraitUpsideDown: return .portraitUpsideDown
+    case .landscapeLeft: return .landscapeLeft
+    case .landscapeRight: return .landscapeRight
+    @unknown default: return .portrait
     }
-    if bounds.height > bounds.width {
-      return .portrait
+  }
+
+  private static func videoOrientation(from orientation: OutputOrientation)
+    -> AVCaptureVideoOrientation
+  {
+    switch orientation {
+    case .portrait: return .portrait
+    case .portraitUpsideDown: return .portraitUpsideDown
+    case .landscapeLeft: return .landscapeLeft
+    case .landscapeRight: return .landscapeRight
     }
-    return DeviceUtil.videoOrientation(by: UIDevice.current.orientation) ?? .portrait
   }
 
   private func applyVideoOrientationIfNeeded() {
