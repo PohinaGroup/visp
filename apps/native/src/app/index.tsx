@@ -1,6 +1,6 @@
 import type { DirectProvider } from "@VISP/api/direct";
 import { videoBitrateCeilingKbps } from "@VISP/api/link-stats";
-import * as ScreenOrientation from "expo-screen-orientation";
+import type * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -89,14 +89,15 @@ import {
 	resolvePublishPathId,
 } from "../lib/configure-video-capture";
 import { useHingeDevice } from "../lib/hinge";
-import { showOrientationButton } from "../lib/hinge-state";
+import { isHingeOpen, showOrientationButton } from "../lib/hinge-state";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
 import { obsControlEnabled } from "../lib/obs-control-enabled";
 import {
-	isLandscapeOrientation,
 	lockGoLiveOrientation,
 	restoreOrientationLockAfterStop,
+	rotateOrientationLock,
+	syncHingeLock,
 } from "../lib/orientation-lock";
 import {
 	effectiveOutputShape,
@@ -242,6 +243,18 @@ export default function Index() {
 	const window = useWindowDimensions();
 	const { hinged, status: hingeStatus } = useHingeDevice();
 	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
+	// The app holds an interface lock only while a hinge device is closed. The
+	// lock wanted on the outer display is kept here while the hinge is open.
+	const hingeOpen = hinged && isHingeOpen(hingeStatus);
+	const hingeOpenRef = useRef(hingeOpen);
+	hingeOpenRef.current = hingeOpen;
+	const wantedLock = useRef<ScreenOrientation.OrientationLock | undefined>(
+		undefined,
+	);
+	useEffect(() => {
+		if (!hinged) return;
+		void syncHingeLock(hingeOpen, wantedLock.current);
+	}, [hinged, hingeOpen]);
 	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
@@ -830,7 +843,12 @@ export default function Index() {
 				if (choice === "cancel") return;
 				setToast(undefined);
 				await cameraRef.current?.stop();
-				await restoreOrientationLockAfterStop(goLiveLockedFrom.current);
+				wantedLock.current = (
+					await restoreOrientationLockAfterStop(
+						goLiveLockedFrom.current,
+						hingeOpenRef.current,
+					)
+				).wanted;
 				goLiveLockedFrom.current = undefined;
 				setSessionShape(undefined);
 				if (choice === "end" && holdPossible && publishPathId) {
@@ -895,9 +913,13 @@ export default function Index() {
 					).url;
 				}
 				setSessionShape(effectiveOutputShape(outputShape, layout));
-				goLiveLockedFrom.current = (
-					await lockGoLiveOrientation(hinged, cameraRef.current)
-				).from;
+				const goLive = await lockGoLiveOrientation(
+					hinged,
+					cameraRef.current,
+					() => hingeOpenRef.current,
+				);
+				goLiveLockedFrom.current = goLive.from;
+				wantedLock.current = goLive.wanted;
 				restoreOrientationOnFailure = true;
 				await cameraRef.current?.start(startUrl);
 				restoreOrientationOnFailure = false;
@@ -907,10 +929,13 @@ export default function Index() {
 			}
 		} catch (error) {
 			if (restoreOrientationOnFailure) {
-				await restoreOrientationLockAfterStop(goLiveLockedFrom.current);
+				wantedLock.current = (
+					await restoreOrientationLockAfterStop(
+						goLiveLockedFrom.current,
+						hingeOpenRef.current,
+					)
+				).wanted;
 				goLiveLockedFrom.current = undefined;
-			}
-			if (restoreOrientationOnFailure || !isStreamSession(state)) {
 				setSessionShape(undefined);
 			}
 			showToast(
@@ -949,13 +974,7 @@ export default function Index() {
 			return;
 		}
 		try {
-			const orientation = await ScreenOrientation.getOrientationAsync();
-			const isLandscape = isLandscapeOrientation(orientation);
-			await ScreenOrientation.lockAsync(
-				isLandscape
-					? ScreenOrientation.OrientationLock.PORTRAIT_UP
-					: ScreenOrientation.OrientationLock.LANDSCAPE,
-			);
+			wantedLock.current = await rotateOrientationLock(hingeOpenRef.current);
 		} catch {
 			showToast("Orientation could not be changed");
 		}

@@ -18,15 +18,21 @@ const OrientationLock = {
 	LANDSCAPE_RIGHT: 7,
 };
 const lockAsync = mock(async (_lock: number) => undefined);
+const unlockAsync = mock(async () => undefined);
 const getOrientationAsync = mock(async () => Orientation.PORTRAIT_UP);
 mock.module("expo-screen-orientation", () => ({
 	Orientation,
 	OrientationLock,
 	lockAsync,
+	unlockAsync,
 	getOrientationAsync,
 }));
 const {
+	applyHingeLockDecision,
 	captureOrientationLock,
+	hingeLockDecision,
+	rotateOrientationLock,
+	syncHingeLock,
 	lockGoLiveOrientation,
 	lockCurrentOrientation,
 	restoreGeneralOrientationLock,
@@ -36,6 +42,7 @@ const {
 
 beforeEach(() => {
 	lockAsync.mockClear();
+	unlockAsync.mockClear();
 	getOrientationAsync.mockClear();
 });
 
@@ -193,6 +200,7 @@ describe("lockGoLiveOrientation remembers what it locked from", () => {
 		).toEqual({
 			locked: false,
 			from: undefined,
+			wanted: OrientationLock.PORTRAIT_UP,
 		});
 	});
 });
@@ -214,21 +222,167 @@ describe("stopRestoreLock", () => {
 describe("restoreOrientationLockAfterStop", () => {
 	test("restores from the remembered go-live orientation without reading the interface", async () => {
 		getOrientationAsync.mockResolvedValue(Orientation.LANDSCAPE_LEFT);
-		expect(await restoreOrientationLockAfterStop("portrait")).toBe(true);
+		expect((await restoreOrientationLockAfterStop("portrait")).locked).toBe(
+			true,
+		);
 		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.PORTRAIT_UP);
 		expect(getOrientationAsync).not.toHaveBeenCalled();
-		expect(await restoreOrientationLockAfterStop("landscapeRight")).toBe(true);
+		expect(
+			(await restoreOrientationLockAfterStop("landscapeRight")).locked,
+		).toBe(true);
 		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE);
 		getOrientationAsync.mockResolvedValue(Orientation.PORTRAIT_UP);
 	});
 	test("with nothing remembered it is restoreGeneralOrientationLock", async () => {
 		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_RIGHT);
-		expect(await restoreOrientationLockAfterStop(undefined)).toBe(true);
+		expect((await restoreOrientationLockAfterStop(undefined)).locked).toBe(
+			true,
+		);
 		expect(getOrientationAsync).toHaveBeenCalledTimes(1);
 		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE);
 	});
 	test("resolves false, never throws, when the system rejects the lock", async () => {
 		lockAsync.mockRejectedValueOnce(new Error("refused"));
-		expect(await restoreOrientationLockAfterStop("portrait")).toBe(false);
+		expect((await restoreOrientationLockAfterStop("portrait")).locked).toBe(
+			false,
+		);
+	});
+});
+
+describe("hingeLockDecision", () => {
+	test("open unlocks, whatever is wanted", () => {
+		expect(hingeLockDecision(true, OrientationLock.PORTRAIT_UP)).toEqual({
+			action: "unlock",
+		});
+		expect(hingeLockDecision(true, undefined)).toEqual({ action: "unlock" });
+	});
+	test("closed locks the wanted lock, or does nothing without one", () => {
+		expect(hingeLockDecision(false, OrientationLock.LANDSCAPE)).toEqual({
+			action: "lock",
+			lock: OrientationLock.LANDSCAPE,
+		});
+		expect(hingeLockDecision(false, undefined)).toEqual({ action: "nothing" });
+	});
+});
+
+describe("applyHingeLockDecision and syncHingeLock", () => {
+	test("each decision makes its call, nothing makes none", async () => {
+		expect(await applyHingeLockDecision({ action: "unlock" })).toBe(true);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		expect(
+			await applyHingeLockDecision({
+				action: "lock",
+				lock: OrientationLock.PORTRAIT_UP,
+			}),
+		).toBe(true);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.PORTRAIT_UP);
+		expect(await applyHingeLockDecision({ action: "nothing" })).toBe(true);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		expect(lockAsync).toHaveBeenCalledTimes(1);
+	});
+	test("a rejected call resolves false and never throws", async () => {
+		unlockAsync.mockRejectedValueOnce(new Error("refused"));
+		expect(await syncHingeLock(true, undefined)).toBe(false);
+		lockAsync.mockRejectedValueOnce(new Error("refused"));
+		expect(await syncHingeLock(false, OrientationLock.PORTRAIT_UP)).toBe(false);
+	});
+	test("syncHingeLock follows the hinge", async () => {
+		await syncHingeLock(true, OrientationLock.PORTRAIT_UP);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		await syncHingeLock(false, OrientationLock.PORTRAIT_UP);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.PORTRAIT_UP);
+	});
+});
+
+describe("hinge open: no lock is held", () => {
+	const camera = (value: unknown) => ({
+		getCaptureOrientation: mock(async () => value as never),
+	});
+	test("go-live open unlocks, remembers what it wanted, and reads no interface", async () => {
+		const result = await lockGoLiveOrientation(
+			true,
+			camera("portrait"),
+			() => true,
+		);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		expect(lockAsync).not.toHaveBeenCalled();
+		expect(getOrientationAsync).not.toHaveBeenCalled();
+		expect(result).toEqual({
+			from: "portrait",
+			locked: false,
+			wanted: OrientationLock.PORTRAIT_UP,
+		});
+	});
+	test("go-live closed locks and reports the wanted lock", async () => {
+		const result = await lockGoLiveOrientation(
+			true,
+			camera("landscapeLeft"),
+			() => false,
+		);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE_LEFT);
+		expect(result.wanted).toBe(OrientationLock.LANDSCAPE_LEFT);
+		expect(unlockAsync).not.toHaveBeenCalled();
+	});
+	test("go-live open with an unusable camera unlocks and does not read the interface", async () => {
+		const result = await lockGoLiveOrientation(true, camera(null), () => true);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		expect(lockAsync).not.toHaveBeenCalled();
+		expect(getOrientationAsync).not.toHaveBeenCalled();
+		expect(result.from).toBeUndefined();
+		expect(result.wanted).toBeUndefined();
+	});
+	test("go-live asks whether the hinge is open only after the camera read", async () => {
+		let open = false;
+		const slow = {
+			getCaptureOrientation: mock(async () => {
+				open = true;
+				return "portrait" as never;
+			}),
+		};
+		await lockGoLiveOrientation(true, slow, () => open);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+		expect(lockAsync).not.toHaveBeenCalled();
+	});
+	test("a device without a hinge never unlocks, whatever the open flag says", async () => {
+		await lockGoLiveOrientation(false, camera("portrait"), () => true);
+		expect(unlockAsync).not.toHaveBeenCalled();
+		expect(lockAsync).toHaveBeenCalledTimes(1);
+	});
+	test("stop open unlocks, with or without a remembered orientation", async () => {
+		expect(await restoreOrientationLockAfterStop("portrait", true)).toEqual({
+			locked: false,
+			wanted: OrientationLock.PORTRAIT_UP,
+		});
+		expect(await restoreOrientationLockAfterStop(undefined, true)).toEqual({
+			locked: false,
+			wanted: undefined,
+		});
+		expect(unlockAsync).toHaveBeenCalledTimes(2);
+		expect(lockAsync).not.toHaveBeenCalled();
+		expect(getOrientationAsync).not.toHaveBeenCalled();
+	});
+	test("stop closed with a remembered orientation locks it and reports it as wanted", async () => {
+		expect(
+			await restoreOrientationLockAfterStop("landscapeLeft", false),
+		).toEqual({
+			locked: true,
+			wanted: OrientationLock.LANDSCAPE,
+		});
+	});
+	test("rotate locks the other axis and returns it, or unlocks when open", async () => {
+		getOrientationAsync.mockResolvedValueOnce(Orientation.PORTRAIT_UP);
+		expect(await rotateOrientationLock(false)).toBe(OrientationLock.LANDSCAPE);
+		expect(lockAsync).toHaveBeenLastCalledWith(OrientationLock.LANDSCAPE);
+		getOrientationAsync.mockResolvedValueOnce(Orientation.LANDSCAPE_LEFT);
+		expect(await rotateOrientationLock(false)).toBe(
+			OrientationLock.PORTRAIT_UP,
+		);
+		getOrientationAsync.mockResolvedValueOnce(Orientation.PORTRAIT_UP);
+		await rotateOrientationLock(true);
+		expect(unlockAsync).toHaveBeenCalledTimes(1);
+	});
+	test("rotate rejects when the system rejects, so the caller can toast", async () => {
+		lockAsync.mockRejectedValueOnce(new Error("refused"));
+		await expect(rotateOrientationLock(false)).rejects.toThrow("refused");
 	});
 });
