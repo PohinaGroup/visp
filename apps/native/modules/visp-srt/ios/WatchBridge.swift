@@ -9,6 +9,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
 
   private let lock = NSLock()
   private var latestSnapshot: Data?
+  private var snapshotHandler: ((Data) -> Void)?
   private var sceneCommandHandler: SceneCommandHandler?
   private var pendingReplies: [String: MessageReply] = [:]
   private var frameInFlight = false
@@ -24,8 +25,31 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     guard let data = json.data(using: .utf8) else { return }
     lock.lock()
     latestSnapshot = data
+    let handler = snapshotHandler
     lock.unlock()
+    handler?(data)
     push(data, through: WCSession.default)
+  }
+
+  /// The last snapshot JS synced, kept whether or not a Watch is paired.
+  var latestSnapshotData: Data? {
+    lock.lock()
+    defer { lock.unlock() }
+    return latestSnapshot
+  }
+
+  /// Called from `sync(_:)`, on the thread JS synced from.
+  var onSnapshot: ((Data) -> Void)? {
+    get {
+      lock.lock()
+      defer { lock.unlock() }
+      return snapshotHandler
+    }
+    set {
+      lock.lock()
+      snapshotHandler = newValue
+      lock.unlock()
+    }
   }
 
   // The viewfinder frames ride their own message key so the snapshot channel —
@@ -74,12 +98,6 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     reply(error.map { ["error": $0] } ?? ["ok": true])
   }
 
-  private func snapshot() -> Data? {
-    lock.lock()
-    defer { lock.unlock() }
-    return latestSnapshot
-  }
-
   private func push(_ data: Data, through session: WCSession) {
     guard session.activationState == .activated else { return }
     try? session.updateApplicationContext(["snapshot": data])
@@ -93,12 +111,12 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     activationDidCompleteWith activationState: WCSessionActivationState,
     error: Error?
   ) {
-    guard activationState == .activated, let data = snapshot() else { return }
+    guard activationState == .activated, let data = latestSnapshotData else { return }
     push(data, through: session)
   }
 
   func sessionReachabilityDidChange(_ session: WCSession) {
-    guard session.isReachable, let data = snapshot() else { return }
+    guard session.isReachable, let data = latestSnapshotData else { return }
     push(data, through: session)
   }
 
@@ -107,7 +125,7 @@ final class WatchBridge: NSObject, WCSessionDelegate {
     didReceiveMessage message: [String: Any],
     replyHandler: @escaping ([String: Any]) -> Void
   ) {
-    if message["request"] as? String == "snapshot", let data = snapshot() {
+    if message["request"] as? String == "snapshot", let data = latestSnapshotData {
       replyHandler(["snapshot": data])
       return
     }

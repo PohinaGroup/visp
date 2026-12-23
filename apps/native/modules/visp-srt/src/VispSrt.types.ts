@@ -65,6 +65,11 @@ export type AudioOutputCapability = {
 	name: string;
 };
 
+/** Whether the system can show the Duo's outer screen now. iOS only. */
+export type OuterScreenAvailabilityEvent = {
+	available: boolean;
+};
+
 export type VispRoutePickerProps = {
 	accessibilityLabel?: string;
 	activeTintColor?: ColorValue;

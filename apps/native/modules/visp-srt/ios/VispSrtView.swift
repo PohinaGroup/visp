@@ -297,7 +297,10 @@ final class VispSrtView: ExpoView {
   private var videoDevice: AVCaptureDevice? {
     didSet {
       guard hinged else { return }
-      if videoDevice !== oldValue { replaceRotationCoordinator() }
+      if videoDevice !== oldValue {
+        replaceRotationCoordinator()
+        OuterScreenCoordinator.shared.activeCameraDidChange()
+      }
     }
   }
   /// Hinge devices only: the attached camera's `AVCaptureDevice.RotationCoordinator`
@@ -450,6 +453,11 @@ final class VispSrtView: ExpoView {
       self.mixer = mixer
       if hinged {
         applyVideoOrientationIfNeeded()
+        // Here, with no await since the mixer was set, so a suspend() during the
+        // rest of prepare() always finds something to detach.
+        OuterScreenCoordinator.shared.attach(host: self, mixer: mixer) { [weak self] in
+          self?.videoDevice?.uniqueID
+        }
       }
       syncAudioInputLoop()
       preview.resetPreviewTiming()
@@ -1607,6 +1615,11 @@ final class VispSrtView: ExpoView {
   }
 
   private func suspend() async {
+    // First, before anything suspends: a replaced view must not detach the
+    // outer screen after its successor attached it.
+    if mixer != nil {
+      await OuterScreenCoordinator.shared.detach()
+    }
     stopAudioIsolationInputLoop()
     await stop()
     if let mixer {
@@ -2147,7 +2160,7 @@ final class VispSrtView: ExpoView {
   private static let defaultAudioInputID = "default"
 }
 
-private extension UIColor {
+extension UIColor {
   convenience init?(chatHex: String?) {
     guard
       let chatHex,
