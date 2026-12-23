@@ -102,6 +102,15 @@
 	letter-spacing: 0.14em;
 	text-transform: uppercase;
 }
+.sign-in,
+.preview-start {
+	text-decoration: none;
+}
+.project-picker {
+	max-width: 150px;
+	background: var(--surface);
+	text-overflow: ellipsis;
+}
 .quiet-button:hover {
 	color: var(--fg);
 }
@@ -317,6 +326,8 @@
 .preview-wrap {
 	min-height: 0;
 	display: grid;
+	/* A definite row, so the preview's max-height stops at the controls. */
+	grid-template-rows: minmax(0, 1fr);
 	place-items: center;
 }
 .phone-preview {

@@ -67,3 +67,26 @@ export function captionSubtitles(document: TypographyDocument) {
 	}
 	return `${lines.join("\n")}\n`;
 }
+
+/**
+ * Frames the source as 9:16 and burns the captions in. HDR is mapped to SDR
+ * first so colours and captions look the same everywhere; `yuv420p` keeps
+ * 10-bit sources from producing H.264 that phones cannot decode.
+ */
+export function exportVideoFilter(
+	transfer: string,
+	subtitles: string,
+	fonts: string,
+) {
+	const hdr = transfer === "arib-std-b67" || transfer === "smpte2084";
+	return [
+		"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1",
+		...(hdr
+			? [
+					"zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt709,tonemap=mobius:desat=0,zscale=t=bt709:m=bt709:r=tv",
+				]
+			: []),
+		"format=yuv420p",
+		`ass=filename=${subtitles}:fontsdir=${fonts}`,
+	].join(",");
+}

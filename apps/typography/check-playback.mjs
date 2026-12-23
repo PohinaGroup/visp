@@ -48,9 +48,7 @@ try {
 	await page.goto(process.env.TYPOGRAPHY_URL ?? "http://127.0.0.1:5175");
 	const playhead = page.getByRole("slider", { name: "Playhead", exact: true });
 	const caption = page.locator(".caption-preview");
-	await page
-		.getByRole("button", { name: "delayed-speech", exact: true })
-		.waitFor();
+	await page.locator(".project-name", { hasText: "delayed-speech" }).waitFor();
 	for (const time of [5.12, 5.68, 5.69, 5.8, 5.12]) {
 		await playhead.fill(String(time));
 		assert.equal(
