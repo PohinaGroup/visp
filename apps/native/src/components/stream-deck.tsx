@@ -1,10 +1,11 @@
 import type { ChatAlert, ChatMessage } from "@VISP/api/chat/contract";
 import type { DirectProvider } from "@VISP/api/direct";
 import { type ComponentRef, type ReactElement, useRef } from "react";
-import { ScrollView, StyleSheet, Text, View } from "react-native";
+import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { supportsImageStabilization } from "../lib/camera-settings";
 import { dockedChatMessages } from "../lib/chat-model";
 import type { PictureFrame } from "../lib/picture-frame";
+import type { useOuterScreen } from "../lib/use-outer-screen";
 import { AlertBanner } from "./alert-banner";
 import { BrbHoldCard } from "./brb-hold-banner";
 import { DirectViewerPill } from "./direct-viewer-overlay";
@@ -32,6 +33,7 @@ export type StreamDeckProps = StreamCameraControlsProps & {
 	brbHold: { busy: boolean; onEnd: () => void; providers: DirectProvider[] };
 	/** The docked chat with its alerts, or null when both are off. */
 	chat: ReactElement | null;
+	outerScreen: ReturnType<typeof useOuterScreen>;
 	viewers: {
 		active: boolean;
 		counts: Record<DirectProvider, number | null>;
@@ -78,6 +80,7 @@ export function StreamDeck({
 	onToggleFocusExposureLock,
 	onToggleMute,
 	onToggleStream,
+	outerScreen,
 	outputShape,
 	qualityFallbackRecommended,
 	reconnectStartedAt,
@@ -198,6 +201,21 @@ export function StreamDeck({
 						onOpenSettings={onOpenSettings}
 						signedIn={signedIn}
 					/>
+					{outerScreen.available ? (
+						<Pressable
+							accessibilityRole="switch"
+							accessibilityState={{ checked: outerScreen.enabled }}
+							onPress={() => outerScreen.setEnabled(!outerScreen.enabled)}
+							style={({ pressed }) => [
+								styles.settingsButton,
+								styles.deckSurface,
+								outerScreen.enabled && styles.zoomButtonSelected,
+								pressed && styles.buttonPressed,
+							]}
+						>
+							<Text style={styles.settingsButtonText}>Outer screen</Text>
+						</Pressable>
+					) : null}
 				</View>
 				{streamUrl ? null : (
 					<UrlActions
