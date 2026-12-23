@@ -127,6 +127,11 @@ class VispSrt : Module() {
   override fun definition() = ModuleDefinition {
     Name("VispSrt")
 
+    // The outer screen is an iPhone Duo feature.
+    Function("setOuterScreenEnabled") { _: Boolean -> }
+
+    Function("isOuterScreenAvailable") { false }
+
     AsyncFunction("audioOutputs") {
       val context = appContext.reactContext ?: throw DeviceUnavailableException()
       audioOutputs(context).map { device ->

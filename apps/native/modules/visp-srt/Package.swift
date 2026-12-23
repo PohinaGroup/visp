@@ -16,8 +16,11 @@ let package = Package(
         "AudioIsolationProcessor.swift",
         "LiveCaptionsController.swift",
         "PictureInPictureCoordinator.swift",
+        "DisplayLayerFrameTap.swift",
+        "OuterScreenCoordinator.swift",
       ],
       sources: [
+        "OuterScreenModel.swift",
         "OutputOrientationPolicy.swift",
         "OutputShapePolicy.swift",
         "PreviewFramePolicy.swift",

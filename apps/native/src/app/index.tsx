@@ -126,6 +126,7 @@ import { useAfterMount } from "../lib/use-after-mount";
 import { useFirstLiveTracking } from "../lib/use-first-live-tracking";
 import { useLinkStatsReporter } from "../lib/use-link-stats-reporter";
 import { useObsControl } from "../lib/use-obs-control";
+import { useOuterScreen } from "../lib/use-outer-screen";
 import { useStreamAccount } from "../lib/use-stream-account";
 import { useStreamSettingsModel } from "../lib/use-stream-settings-model";
 import { useStreamSpeechFeatures } from "../lib/use-stream-speech-features";
@@ -530,8 +531,11 @@ export default function Index() {
 		onError: showToast,
 	});
 
+	const outerScreen = useOuterScreen();
+
 	useWatchSnapshotSync({
 		audioTier,
+		chatHidden: chatOverlayMode === "hidden",
 		configuration,
 		liveStartedAt,
 		message,
@@ -1484,6 +1488,7 @@ export default function Index() {
 												/>
 											) : null
 										}
+										outerScreen={outerScreen}
 										viewers={{
 											active: viewerActive,
 											counts: viewerCounts,

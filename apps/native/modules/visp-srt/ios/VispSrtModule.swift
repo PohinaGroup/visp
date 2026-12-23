@@ -8,9 +8,10 @@ final class VispSrtModule: Module {
   func definition() -> ModuleDefinition {
     Name("VispSrt")
 
-    Events("onWatchSceneCommand", "onAudioRouteChange")
+    Events("onWatchSceneCommand", "onAudioRouteChange", "onOuterScreenAvailability")
 
     OnStartObserving {
+      self.observeOuterScreenAvailability()
       WatchBridge.shared.setSceneCommandHandler { [weak self] requestID, scene in
         DispatchQueue.main.async {
           self?.sendEvent("onWatchSceneCommand", ["requestId": requestID, "scene": scene])
@@ -30,6 +31,9 @@ final class VispSrtModule: Module {
     }
 
     OnStopObserving {
+      DispatchQueue.main.async {
+        OuterScreenCoordinator.shared.onAvailabilityChange = nil
+      }
       WatchBridge.shared.setSceneCommandHandler(nil)
       if let observer = self.audioRouteObserver {
         NotificationCenter.default.removeObserver(observer)
@@ -47,6 +51,16 @@ final class VispSrtModule: Module {
 
     Function("currentAudioOutput") {
       AVAudioSession.sharedInstance().currentRoute.outputs.first?.portName
+    }
+
+    Function("setOuterScreenEnabled") { (enabled: Bool) in
+      DispatchQueue.main.async {
+        OuterScreenCoordinator.shared.setEnabled(enabled)
+      }
+    }
+
+    Function("isOuterScreenAvailable") { () -> Bool in
+      OuterScreenCoordinator.shared.isAvailable
     }
 
     View(VispRoutePickerView.self) {
@@ -203,6 +217,17 @@ final class VispSrtModule: Module {
       AsyncFunction("stop") { (view: VispSrtView) in
         await view.stop()
       }
+    }
+  }
+
+  private func observeOuterScreenAvailability() {
+    DispatchQueue.main.async { [weak self] in
+      let coordinator = OuterScreenCoordinator.shared
+      coordinator.onAvailabilityChange = { [weak self] available in
+        self?.sendEvent("onOuterScreenAvailability", ["available": available])
+      }
+      // Covers a change between JS reading the value and this handler being set.
+      coordinator.onAvailabilityChange?(coordinator.isAvailable)
     }
   }
 }
