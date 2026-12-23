@@ -34,6 +34,7 @@ type Project = {
 };
 
 const apiUrl = import.meta.env.VITE_API_URL ?? "https://visp-stream.com";
+const signInUrl = `${apiUrl}/login?redirect=/api/typography/open`;
 
 /** The server's refusals (gate, wrong state, limits) are worth showing as-is. */
 async function refusalMessage(response: Response, fallback: string) {
@@ -593,7 +594,7 @@ export default function App() {
 						</select>
 					)}
 					{signedOut ? (
-						<a className="quiet-button sign-in" href={`${apiUrl}/login`}>
+						<a className="quiet-button sign-in" href={signInUrl}>
 							Sign in
 						</a>
 					) : (
@@ -732,7 +733,7 @@ export default function App() {
 							</div>
 							{processing && <ProcessingOverlay />}
 							{!projectId && !sourceUrl && signedOut && (
-								<a className="preview-start" href={`${apiUrl}/login`}>
+								<a className="preview-start" href={signInUrl}>
 									<span>Sign in to caption a video</span>
 								</a>
 							)}

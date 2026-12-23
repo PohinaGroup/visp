@@ -2,6 +2,7 @@ import "./test-env";
 
 import { auth } from "@VISP/auth";
 import { db } from "@VISP/db";
+import { env } from "@VISP/env/server";
 import { describe, expect, spyOn, test } from "bun:test";
 
 const { resetTypographyRateLimits, typographyRoutes } = await import(
@@ -51,6 +52,19 @@ function post(path: string, body?: unknown) {
 }
 
 describe("Typography routes", () => {
+	test("returns people to Typography after the portal signs them in", async () => {
+		// The portal adds its own query to the return path.
+		const response = await typographyRoutes.handle(
+			new Request(
+				"http://localhost/api/typography/open?auth_method=twitch&to=https://evil.example",
+			),
+		);
+		expect(response.status).toBe(302);
+		expect(new URL(response.headers.get("location") ?? "").origin).toBe(
+			env.TYPOGRAPHY_ORIGIN ?? "https://typography.visp-stream.com",
+		);
+	});
+
 	test("reports pending exports without a 404 and exposes render failures", async () => {
 		const id = "6dd0339b-d53c-4be6-a4c3-e8b4dd628779";
 		const session = spyOn(auth.api, "getSession").mockResolvedValue({

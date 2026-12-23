@@ -164,7 +164,10 @@ const checks = {
 			"GET /projects": { status: 401, json: { error: "no" } },
 		});
 		const link = page.getByRole("link", { name: /Sign in/ }).first();
-		assert.match(await link.getAttribute("href"), /\/login$/);
+		assert.match(
+			await link.getAttribute("href"),
+			/\/login\?redirect=\/api\/typography\/open$/,
+		);
 		assert.equal(await title(page), "Example");
 	},
 	"a failed transcription says so after a reload": async () => {
