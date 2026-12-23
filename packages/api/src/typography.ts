@@ -12,7 +12,7 @@ import { and, count, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { recordHostedUsage } from "./hosted-usage";
 import { requireEntitlement } from "./plan";
-import { captionSubtitles } from "./typography-captions";
+import { captionSubtitles, exportVideoFilter } from "./typography-captions";
 
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const RETENTION_MS = 14 * 24 * 60 * 60_000;
@@ -393,6 +393,29 @@ export async function typographyVideoUrl(userId: string, projectId: string) {
 	});
 }
 
+/** The source's transfer characteristic, which is what marks it as HDR. */
+async function sourceTransfer(sourceUrl: string) {
+	const { stdout } = await promisify(execFile)(
+		"ffprobe",
+		[
+			"-v",
+			"error",
+			"-select_streams",
+			"v:0",
+			"-show_entries",
+			"stream=color_transfer",
+			"-of",
+			"default=nw=1:nk=1",
+			sourceUrl,
+		],
+		{ timeout: 60_000, killSignal: "SIGKILL" },
+	).catch(() => {
+		// The original error quotes the signed source URL.
+		throw new Error("FFprobe could not read the source video");
+	});
+	return stdout.trim();
+}
+
 function runFfmpeg(args: string[]) {
 	return promisify(execFile)("ffmpeg", args, {
 		maxBuffer: 1024 * 1024,
@@ -449,7 +472,7 @@ async function renderTypographyExport(
 			"-i",
 			sourceUrl,
 			"-vf",
-			`scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,ass=filename=${subtitles}:fontsdir=${fonts}`,
+			exportVideoFilter(await sourceTransfer(sourceUrl), subtitles, fonts),
 			"-c:v",
 			"libx264",
 			"-preset",
