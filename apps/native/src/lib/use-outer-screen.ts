@@ -23,9 +23,7 @@ export function nextOuterScreenEnabled({
  * open Duo, so elsewhere nothing shows and nothing turns on.
  */
 export function useOuterScreen() {
-	const [available, setAvailable] = useState(() =>
-		VispSrtModule.isOuterScreenAvailable(),
-	);
+	const [available, setAvailable] = useState(false);
 	// Off until the stored preference has loaded.
 	const [preferred, setPreferred] = useState(false);
 	const chosen = useRef(false);
@@ -36,6 +34,9 @@ export function useOuterScreen() {
 			"onOuterScreenAvailability",
 			(event) => setAvailable(event.available),
 		);
+		// Read only after subscribing: native sends no initial event to a late
+		// listener, and a change between a read and a subscribe would be lost.
+		setAvailable(VispSrtModule.isOuterScreenAvailable());
 		return () => subscription.remove();
 	}, []);
 
