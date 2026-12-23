@@ -16,6 +16,8 @@ trap cleanup EXIT INT TERM
 ./deploy/relay/visp-snapshot.test.sh
 # Release helper reloads Caddy only after upstreams are ready.
 ./deploy/visp-release.test.sh
+# Relay releases refuse to drop live broadcasters.
+./deploy/visp-relay-release.test.sh
 # The SRTLA receiver is an upstream binary; the check is the whole path through it.
 ./deploy/relay/srtla-rec.test.sh
 # The bonded-SRT gateway must let systemd stop it without a forced kill.

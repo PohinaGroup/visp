@@ -101,6 +101,19 @@ run_dir=$(
 	printf '%s' "${VISP_RUN_DIR:-/run/visp$suffix}"
 )
 readonly run_dir
+readonly showcase_env=/etc/visp/always-on.env
+
+# VISP's own always-on channel. It is never off, so counting it would refuse
+# every release, and it comes back by itself: visp-always-on Requires= MediaMTX,
+# so systemd restarts the two together. Only while that unit is the publisher;
+# the same device used by hand is a broadcaster like any other.
+showcase_path() {
+	[[ $environment == production ]] || return 0
+	systemctl is-active --quiet visp-always-on || return 0
+	# Not sourced: systemd allows the bare "&" in this URL, a shell does not.
+	sed -nE 's/^ALWAYS_ON_PUBLISH_URL=.*[?&]streamid=publish:([A-Za-z0-9_-]+)(:.*)?$/\1/p' \
+		"$showcase_env" 2>/dev/null || true
+}
 
 # Ingest paths only: studio/ and direct/ follow their ingest. Every page, since
 # MediaMTX paginates the list.
@@ -111,7 +124,9 @@ active_paths() {
 			"http://$api_address/v3/paths/list?page=$page&itemsPerPage=1000") || return 1
 		pages=$(jq -er '.pageCount // 1' <<<"$body") || return 1
 		found=$(jq -e '[.items[]? | select(.name | test("^[A-Za-z0-9_-]+$"))
-			| select(.ready or .source != null)] | length' <<<"$body") || return 1
+			| select(.name != $showcase)
+			| select(.ready or .source != null)] | length' \
+			--arg showcase "$showcase" <<<"$body") || return 1
 		count=$((count + found))
 		page=$((page + 1))
 	done
@@ -123,6 +138,7 @@ held_forwarders() {
 	local lock holder count=0
 	for lock in "$run_dir"/fwd-*.lock; do
 		[[ -d $lock ]] || continue
+		[[ -n $showcase && $lock == "$run_dir/fwd-$showcase-managed-"* ]] && continue
 		holder=$(cat "$lock/pid" 2>/dev/null) || continue
 		[[ -n $holder ]] && kill -0 "$holder" 2>/dev/null && count=$((count + 1))
 	done
@@ -132,12 +148,15 @@ held_forwarders() {
 # Checked before the build and again right before anything is installed: the
 # build takes minutes, long enough for a stream to start.
 occupancy_gate() {
-	local live held
+	local live held showcase
 	# A fresh relay (or one mid-install) has nothing to drop.
 	if ! systemctl is-active --quiet "mediamtx${suffix}"; then
 		echo "visp-relay-release: mediamtx${suffix} is not running; nothing live"
 		return
 	fi
+	showcase=$(showcase_path)
+	[[ -z $showcase ]] ||
+		echo "visp-relay-release: not counting the always-on showcase ($showcase); it restarts with MediaMTX"
 	if live=$(active_paths); then
 		echo "visp-relay-release: $live active ingest path(s) on $api_address"
 	elif [[ $force == 1 ]]; then
