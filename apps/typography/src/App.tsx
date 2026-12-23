@@ -19,6 +19,20 @@ type Word = {
 	group: number;
 };
 
+type Project = {
+	id: string;
+	title: string;
+	language: "en" | "fi";
+	state: "uploading" | "processing" | "ready" | "failed";
+	document: {
+		words: Array<Omit<Word, "id"> & { id: string }>;
+		style: CaptionStyle;
+		intensity: number;
+		hook: string;
+		captionY: number;
+	};
+};
+
 const apiUrl = import.meta.env.VITE_API_URL ?? "https://visp-stream.com";
 
 /** The server's refusals (gate, wrong state, limits) are worth showing as-is. */
@@ -78,6 +92,9 @@ function formatTime(seconds: number) {
 export default function App() {
 	const inputRef = useRef<HTMLInputElement>(null);
 	const videoRef = useRef<HTMLVideoElement>(null);
+	// Bumped whenever another project takes over the editor, so work still in
+	// flight for the previous one cannot write into it.
+	const session = useRef(0);
 	const saveQueue = useRef<Promise<void>>(Promise.resolve());
 	const [words, setWords] = useState(seedWords);
 	const [selectedId, setSelectedId] = useState(4);
@@ -89,7 +106,7 @@ export default function App() {
 	const [safeArea, setSafeArea] = useState(true);
 	const [sourceUrl, setSourceUrl] = useState<string | null>(null);
 	const [duration, setDuration] = useState(0);
-	const [sourceName, setSourceName] = useState("founder-advice.mp4");
+	const [sourceName, setSourceName] = useState("Example");
 	const [language, setLanguage] = useState<Language>("English");
 	const [showUpload, setShowUpload] = useState(false);
 	const [processing, setProcessing] = useState(false);
@@ -101,14 +118,16 @@ export default function App() {
 	const [notice, setNotice] = useState<string | null>(null);
 	const [projectId, setProjectId] = useState<string | null>(null);
 	const [exportUrl, setExportUrl] = useState<string | null>(null);
-	const timelineStart = sourceUrl || projectId ? 0 : 3.02;
-	const timelineEnd =
-		sourceUrl || projectId
-			? duration || words.reduce((end, word) => Math.max(end, word.end), 1)
-			: 7.04;
+	const [projects, setProjects] = useState<Project[]>([]);
+	const [signedOut, setSignedOut] = useState(false);
+	const demo = !sourceUrl && !projectId && words.length > 0;
+	const timelineStart = demo ? 3.02 : 0;
+	const timelineEnd = demo
+		? 7.04
+		: duration || words.reduce((end, word) => Math.max(end, word.end), 1);
 	const timelineDuration = timelineEnd - timelineStart;
 
-	const selected = words.find((word) => word.id === selectedId) ?? words[0];
+	const selected = words.find((word) => word.id === selectedId) ?? words.at(0);
 	// Hold the current word through timing gaps until the next word starts.
 	const active = words.findLast((word) => playhead >= word.start);
 	const visible = useMemo(() => {
@@ -122,44 +141,63 @@ export default function App() {
 		};
 	}, [sourceUrl]);
 
-	async function waitForProject(id: string) {
+	/** Empties the editor; the returned token identifies its next occupant. */
+	function resetProject() {
+		setProjectId(null);
+		setExportUrl(null);
+		setExporting(false);
+		setProcessing(false);
+		setWords([]);
+		setHook("");
+		setPlayhead(0);
+		setDuration(0);
+		setPlaying(false);
+		setSourceUrl(null);
+		setSaved(true);
+		setSaveError(false);
+		setEditRevision(0);
+		setNotice(null);
+		return ++session.current;
+	}
+
+	function applyDocument(document: Project["document"]) {
+		setWords(
+			document.words.map((word) => ({
+				...word,
+				id: Number(word.id),
+				emphasis: word.emphasis * 100,
+			})),
+		);
+		setStyle(document.style);
+		setIntensity(document.intensity);
+		setHook(document.hook);
+		setCaptionY(document.captionY);
+	}
+
+	async function waitForProject(id: string, token: number) {
 		for (let attempt = 0; attempt < 120; attempt++) {
 			await new Promise((resolve) => window.setTimeout(resolve, 2_000));
+			if (session.current !== token) return;
 			const response = await fetch(`${apiUrl}/api/typography/projects/${id}`, {
 				credentials: "include",
 			});
 			if (!response.ok) continue;
-			const project = (await response.json()) as {
-				state: "processing" | "ready" | "failed";
-				document: {
-					words: Array<
-						Omit<Word, "id" | "emphasis"> & { id: string; emphasis: number }
-					>;
-					style: CaptionStyle;
-					intensity: number;
-					hook: string;
-					captionY: number;
-				};
-			};
+			const project = (await response.json()) as Project;
+			if (session.current !== token) return;
 			if (project.state === "failed") {
+				setProjectId(null);
 				setProcessing(false);
 				setNotice("Transcription failed. Try a different video.");
 				return;
 			}
 			if (project.state !== "ready") continue;
-			setWords(
-				project.document.words.map((word) => ({
-					...word,
-					id: Number(word.id),
-					emphasis: word.emphasis * 100,
-				})),
-			);
-			setStyle(project.document.style);
-			setIntensity(project.document.intensity);
-			setHook(project.document.hook);
-			setCaptionY(project.document.captionY);
+			applyDocument(project.document);
 			setProcessing(false);
-			setNotice("Your word-level captions are ready.");
+			setNotice(
+				project.document.words.length
+					? "Your word-level captions are ready."
+					: "No speech was found in this video.",
+			);
 			return;
 		}
 		setProcessing(false);
@@ -168,111 +206,128 @@ export default function App() {
 		);
 	}
 
-	async function waitForExport(id: string) {
+	async function waitForExport(id: string, token: number) {
 		for (;;) {
 			await new Promise((resolve) => window.setTimeout(resolve, 3_000));
+			if (session.current !== token) return;
 			const response = await fetch(
 				`${apiUrl}/api/typography/projects/${id}/export`,
 				{
 					credentials: "include",
 				},
 			);
+			if (session.current !== token) return;
 			if (response.status === 202) continue;
-			if (!response.ok) {
-				const result = (await response.json()) as { error?: string };
+			const result = (await response.json()) as { url: string; error?: string };
+			if (session.current !== token) return;
+			if (!response.ok)
 				throw new Error(result.error ?? "Export failed. Please try again.");
-			}
-			const result = (await response.json()) as { url: string };
 			setExportUrl(result.url);
 			setNotice("Your H.264 MP4 is ready.");
 			return;
 		}
 	}
 
-	useEffect(() => {
-		void fetch(`${apiUrl}/api/typography/projects`, { credentials: "include" })
-			.then(async (response) => {
-				if (!response.ok) return;
-				const [project] = (await response.json()) as Array<{
-					id: string;
-					title: string;
-					language: "en" | "fi";
-					state: "uploading" | "processing" | "ready" | "failed";
-					document: {
-						words: Array<
-							Omit<Word, "id" | "emphasis"> & { id: string; emphasis: number }
-						>;
-						style: CaptionStyle;
-						intensity: number;
-						hook: string;
-						captionY: number;
-					};
-				}>;
-				if (!project) return;
-				if (project.state === "uploading") {
-					setNotice(
-						"Your previous upload did not finish. Choose the video again to retry.",
-					);
-					setShowUpload(true);
-					return;
-				}
-				setProjectId(project.id);
-				setSourceName(project.title);
-				setLanguage(project.language === "fi" ? "Finnish" : "English");
-				if (project.document.words.length) {
-					setWords(
-						project.document.words.map((word) => ({
-							...word,
-							id: Number(word.id),
-							emphasis: word.emphasis * 100,
-						})),
-					);
-					setStyle(project.document.style);
-					setIntensity(project.document.intensity);
-					setHook(project.document.hook);
-					setCaptionY(project.document.captionY);
-				}
-				const video = await fetch(
-					`${apiUrl}/api/typography/projects/${project.id}/video`,
-					{
-						credentials: "include",
-					},
-				);
-				if (video.ok)
-					setSourceUrl(((await video.json()) as { url: string }).url);
-				if (project.state === "processing") {
-					setProcessing(true);
-					void waitForProject(project.id);
-				}
-				const exported = await fetch(
-					`${apiUrl}/api/typography/projects/${project.id}/export`,
-					{
-						credentials: "include",
-					},
-				);
-				if (exported.status === 202) {
-					setExporting(true);
-					void waitForExport(project.id)
-						.catch((error: unknown) =>
-							setNotice(
-								error instanceof Error ? error.message : "Export failed.",
-							),
-						)
-						.finally(() => setExporting(false));
-				} else if (exported.ok) {
-					setExportUrl(((await exported.json()) as { url: string }).url);
-				}
+	/** Runs an export to completion, reporting only while its project is open. */
+	function trackExport(run: Promise<void>, token: number) {
+		setExporting(true);
+		void run
+			.catch((error: unknown) => {
+				if (session.current === token)
+					setNotice(error instanceof Error ? error.message : "Export failed.");
 			})
-			.catch(() => undefined);
+			.finally(() => {
+				if (session.current === token) setExporting(false);
+			});
+	}
+
+	async function showProject(project: Project, token: number) {
+		setSourceName(project.title);
+		setLanguage(project.language === "fi" ? "Finnish" : "English");
+		applyDocument(project.document);
+		if (project.state === "failed") {
+			setNotice("Transcription failed. Upload the video again to retry.");
+			return;
+		}
+		setProjectId(project.id);
+		if (project.state === "processing") {
+			setProcessing(true);
+			void waitForProject(project.id, token);
+		}
+		const url = `${apiUrl}/api/typography/projects/${project.id}`;
+		const video = await fetch(`${url}/video`, { credentials: "include" });
+		if (video.ok) {
+			const source = (await video.json()) as { url: string };
+			if (session.current === token) setSourceUrl(source.url);
+		}
+		const exported = await fetch(`${url}/export`, { credentials: "include" });
+		if (session.current !== token) return;
+		if (exported.status === 202)
+			trackExport(waitForExport(project.id, token), token);
+		else if (exported.ok) {
+			const result = (await exported.json()) as { url: string };
+			if (session.current === token) setExportUrl(result.url);
+		}
+	}
+
+	async function openProject(id: string) {
+		const token = resetProject();
+		try {
+			// The list was read when the page loaded; edits may be newer.
+			const response = await fetch(`${apiUrl}/api/typography/projects/${id}`, {
+				credentials: "include",
+			});
+			if (!response.ok) throw new Error("Project unavailable");
+			const project = (await response.json()) as Project;
+			if (session.current === token) await showProject(project, token);
+		} catch {
+			if (session.current === token)
+				setNotice("Could not open this project. Try again.");
+		}
+	}
+
+	// biome-ignore lint/correctness/useExhaustiveDependencies: loads once on mount
+	useEffect(() => {
+		let token = ++session.current;
+		void (async () => {
+			const response = await fetch(`${apiUrl}/api/typography/projects`, {
+				credentials: "include",
+			});
+			if (response.status === 401) {
+				setSignedOut(true);
+				return;
+			}
+			if (!response.ok) throw new Error("Projects unavailable");
+			const all = (await response.json()) as Project[];
+			// An unfinished upload has nothing to open.
+			const openable = all.filter((project) => project.state !== "uploading");
+			setProjects(openable);
+			if (session.current !== token) return;
+			const [latest] = openable;
+			if (latest) {
+				token = resetProject();
+				await showProject(latest, token);
+				if (session.current !== token) return;
+			}
+			if (all[0]?.state === "uploading") {
+				setNotice(
+					"Your previous upload did not finish. Choose the video again to retry.",
+				);
+				if (!latest) setShowUpload(true);
+			}
+		})().catch(() => {
+			if (session.current === token)
+				setNotice("Could not load your projects. Refresh to try again.");
+		});
 	}, []);
 
 	useEffect(() => {
-		if (!playing || sourceUrl) return;
+		if (!playing || !demo) return;
 		const interval = window.setInterval(() => {
 			setPlayhead((current) => (current >= 7.04 ? 3.02 : current + 0.04));
 		}, 40);
 		return () => window.clearInterval(interval);
-	}, [playing, sourceUrl]);
+	}, [demo, playing]);
 
 	useEffect(() => {
 		function handleKeyDown(event: KeyboardEvent) {
@@ -356,7 +411,7 @@ export default function App() {
 	function updateSelected(change: Partial<Word>) {
 		setWords((current) =>
 			current.map((word) =>
-				word.id === selected.id ? { ...word, ...change } : word,
+				word.id === selected?.id ? { ...word, ...change } : word,
 			),
 		);
 		changeSaved();
@@ -388,14 +443,10 @@ export default function App() {
 			setNotice("Videos must be 1 GB or smaller.");
 			return;
 		}
-		setDuration(0);
-		setPlayhead(0);
+		const token = resetProject();
 		setSourceUrl(URL.createObjectURL(file));
 		setSourceName(file.name);
 		setProcessing(true);
-		setSaved(true);
-		setSaveError(false);
-		setEditRevision(0);
 		setShowUpload(false);
 		try {
 			const projectResponse = await fetch(`${apiUrl}/api/typography/projects`, {
@@ -409,8 +460,10 @@ export default function App() {
 					byteSize: file.size,
 				}),
 			});
-			if (projectResponse.status === 401)
+			if (projectResponse.status === 401) {
+				setSignedOut(true);
 				throw new Error("Sign into VISP, then upload your video.");
+			}
 			if (!projectResponse.ok)
 				throw new Error(
 					await refusalMessage(
@@ -419,7 +472,7 @@ export default function App() {
 					),
 				);
 			const created = (await projectResponse.json()) as {
-				project: { id: string };
+				project: Project;
 				uploadUrl: string;
 			};
 			const upload = await fetch(created.uploadUrl, {
@@ -436,10 +489,16 @@ export default function App() {
 				throw new Error(
 					await refusalMessage(finalized, "Could not start transcription."),
 				);
+			setProjects((current) => [
+				{ ...created.project, state: "processing" },
+				...current,
+			]);
+			if (session.current !== token) return;
 			setProjectId(created.project.id);
 			setNotice("Video uploaded. VISP is creating word-level captions.");
-			void waitForProject(created.project.id);
+			void waitForProject(created.project.id, token);
 		} catch (error) {
+			if (session.current !== token) return;
 			setNotice(
 				error instanceof Error ? error.message : "Video upload failed.",
 			);
@@ -452,26 +511,25 @@ export default function App() {
 			setNotice("Upload and transcribe a video before exporting.");
 			return;
 		}
-		setExporting(true);
+		const token = session.current;
+		const id = projectId;
 		setExportUrl(null);
-		void fetch(`${apiUrl}/api/typography/projects/${projectId}/export`, {
-			method: "POST",
-			credentials: "include",
-		})
-			.then(async (response) => {
-				if (!response.ok)
-					throw new Error(
-						await refusalMessage(response, "Export could not start."),
-					);
-				setNotice(
-					"Export started. Your MP4 will appear when rendering finishes.",
+		const run = async () => {
+			const response = await fetch(
+				`${apiUrl}/api/typography/projects/${id}/export`,
+				{ method: "POST", credentials: "include" },
+			);
+			if (!response.ok)
+				throw new Error(
+					await refusalMessage(response, "Export could not start."),
 				);
-				return waitForExport(projectId);
-			})
-			.catch((error: unknown) =>
-				setNotice(error instanceof Error ? error.message : "Export failed."),
-			)
-			.finally(() => setExporting(false));
+			if (session.current !== token) return;
+			setNotice(
+				"Export started. Your MP4 will appear when rendering finishes.",
+			);
+			await waitForExport(id, token);
+		};
+		trackExport(run(), token);
 	}
 
 	const previewClass = `phone-preview style-${style.toLowerCase().replaceAll(" ", "-")}`;
@@ -516,13 +574,37 @@ export default function App() {
 					)}
 				</div>
 				<div className="topbar-actions">
-					<button
-						className="quiet-button"
-						type="button"
-						onClick={() => setShowUpload(true)}
-					>
-						New project
-					</button>
+					{projects.length > 0 && (
+						<select
+							className="quiet-button project-picker"
+							aria-label="Open project"
+							value=""
+							disabled={!saved || (processing && !projectId)}
+							onChange={(event) => void openProject(event.target.value)}
+						>
+							<option value="" disabled>
+								Open project
+							</option>
+							{projects.map((project) => (
+								<option key={project.id} value={project.id}>
+									{project.title}
+								</option>
+							))}
+						</select>
+					)}
+					{signedOut ? (
+						<a className="quiet-button sign-in" href={`${apiUrl}/login`}>
+							Sign in
+						</a>
+					) : (
+						<button
+							className="quiet-button"
+							type="button"
+							onClick={() => setShowUpload(true)}
+						>
+							New project
+						</button>
+					)}
 					{exportUrl && (
 						<a className="export-button" href={exportUrl}>
 							Download MP4
@@ -569,7 +651,7 @@ export default function App() {
 							<button
 								className={classNames(
 									"word-chip",
-									word.id === selected.id && "selected",
+									word.id === selected?.id && "selected",
 									word.emphasis > 75 && "important",
 								)}
 								type="button"
@@ -625,7 +707,7 @@ export default function App() {
 									}
 								/>
 							) : (
-								<PreviewBackdrop />
+								demo && <PreviewBackdrop />
 							)}
 							<div className="preview-vignette" />
 							{safeArea && <SafeArea />}
@@ -649,7 +731,12 @@ export default function App() {
 								))}
 							</div>
 							{processing && <ProcessingOverlay />}
-							{!projectId && !sourceUrl && (
+							{!projectId && !sourceUrl && signedOut && (
+								<a className="preview-start" href={`${apiUrl}/login`}>
+									<span>Sign in to caption a video</span>
+								</a>
+							)}
+							{!projectId && !sourceUrl && !signedOut && (
 								<button
 									className="preview-start"
 									type="button"
@@ -688,9 +775,11 @@ export default function App() {
 					<section className="timeline panel">
 						<div className="timeline-header">
 							<span>Caption timeline</span>
-							<span>
-								{formatTime(selected.start)} — {formatTime(selected.end)}
-							</span>
+							{selected && (
+								<span>
+									{formatTime(selected.start)} — {formatTime(selected.end)}
+								</span>
+							)}
 						</div>
 						<div className="timeline-track">
 							<div
@@ -708,7 +797,7 @@ export default function App() {
 									<button
 										className={classNames(
 											"timeline-word",
-											word.id === selected.id && "selected",
+											word.id === selected?.id && "selected",
 											word.emphasis > 75 && "important",
 										)}
 										type="button"
@@ -733,50 +822,60 @@ export default function App() {
 					</div>
 					<div className="inspector-body">
 						<p className="eyebrow">Selected word</p>
-						<input
-							className="word-input"
-							aria-label="Selected word"
-							value={selected.text}
-							onChange={(event) => updateSelected({ text: event.target.value })}
-						/>
-						<label className="switch-row">
-							<span>
-								<strong>Supersize</strong>
-								<small>Make this word larger</small>
-							</span>
-							<input
-								type="checkbox"
-								checked={selected.emphasis > 75}
-								onChange={(event) =>
-									updateSelected({ emphasis: event.target.checked ? 96 : 18 })
-								}
-							/>
-							<span className="switch" />
-						</label>
-						<div className="two-fields">
-							<label className="field-label">
-								Start
+						{selected ? (
+							<>
 								<input
-									type="number"
-									step="0.01"
-									value={selected.start}
+									className="word-input"
+									aria-label="Selected word"
+									value={selected.text}
 									onChange={(event) =>
-										updateSelected({ start: Number(event.target.value) })
+										updateSelected({ text: event.target.value })
 									}
 								/>
-							</label>
-							<label className="field-label">
-								End
-								<input
-									type="number"
-									step="0.01"
-									value={selected.end}
-									onChange={(event) =>
-										updateSelected({ end: Number(event.target.value) })
-									}
-								/>
-							</label>
-						</div>
+								<label className="switch-row">
+									<span>
+										<strong>Supersize</strong>
+										<small>Make this word larger</small>
+									</span>
+									<input
+										type="checkbox"
+										checked={selected.emphasis > 75}
+										onChange={(event) =>
+											updateSelected({
+												emphasis: event.target.checked ? 96 : 18,
+											})
+										}
+									/>
+									<span className="switch" />
+								</label>
+								<div className="two-fields">
+									<label className="field-label">
+										Start
+										<input
+											type="number"
+											step="0.01"
+											value={selected.start}
+											onChange={(event) =>
+												updateSelected({ start: Number(event.target.value) })
+											}
+										/>
+									</label>
+									<label className="field-label">
+										End
+										<input
+											type="number"
+											step="0.01"
+											value={selected.end}
+											onChange={(event) =>
+												updateSelected({ end: Number(event.target.value) })
+											}
+										/>
+									</label>
+								</div>
+							</>
+						) : (
+							<p className="hint">This project has no words yet.</p>
+						)}
 						<div className="divider" />
 						<label className="field-label">
 							AI intensity <span className="value">{intensity}%</span>

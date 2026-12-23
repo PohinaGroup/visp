@@ -1,7 +1,8 @@
 import type { DirectProvider } from "@VISP/api/direct";
 import { useEffect } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
-import { SafeAreaView } from "react-native-safe-area-context";
+import { type Edge, SafeAreaView } from "react-native-safe-area-context";
+import { streamScreenStyles } from "./stream-screen.styles";
 import { providerLabel } from "./stream-settings-shared";
 
 const POLL_INTERVAL_MS = 15_000;
@@ -33,39 +34,70 @@ export function useBrbHoldPolling(
 	}, [active, refresh]);
 }
 
+const TOP_EDGES: Edge[] = ["top"];
+const HINGED_EDGES: Edge[] = ["top", "left", "right"];
+
 export function BrbHoldBanner({
 	busy,
+	hinged,
 	onEnd,
 	providers,
 }: {
 	busy: boolean;
+	hinged: boolean;
 	onEnd: () => void;
 	providers: DirectProvider[];
 }) {
 	if (providers.length === 0) return null;
 
 	return (
-		<SafeAreaView edges={["top"]} pointerEvents="box-none" style={styles.layer}>
-			<View style={styles.banner}>
-				<View style={styles.copy}>
-					<Text style={styles.title}>Your BRB card is live</Text>
-					<Text style={styles.detail}>
-						{`${providers.map(providerLabel).join(" · ")} · go live again to come back`}
-					</Text>
-				</View>
-				<Pressable
-					accessibilityRole="button"
-					disabled={busy}
-					style={({ pressed }) => [
-						styles.button,
-						pressed || busy ? styles.buttonPressed : null,
-					]}
-					onPress={onEnd}
-				>
-					<Text style={styles.buttonText}>End</Text>
-				</Pressable>
-			</View>
+		<SafeAreaView
+			edges={hinged ? HINGED_EDGES : TOP_EDGES}
+			pointerEvents="box-none"
+			style={styles.layer}
+		>
+			<BrbHoldCard busy={busy} onEnd={onEnd} providers={providers} />
 		</SafeAreaView>
+	);
+}
+
+/** The held card's notice and its End button, without the overlay layer. */
+export function BrbHoldCard({
+	busy,
+	deck = false,
+	onEnd,
+	providers,
+}: {
+	busy: boolean;
+	/** A visible surface for the open Duo's deck; the overlay omits it. */
+	deck?: boolean;
+	onEnd: () => void;
+	providers: DirectProvider[];
+}) {
+	return (
+		<View
+			style={
+				deck ? [styles.banner, streamScreenStyles.deckSurface] : styles.banner
+			}
+		>
+			<View style={styles.copy}>
+				<Text style={styles.title}>Your BRB card is live</Text>
+				<Text style={styles.detail}>
+					{`${providers.map(providerLabel).join(" · ")} · go live again to come back`}
+				</Text>
+			</View>
+			<Pressable
+				accessibilityRole="button"
+				disabled={busy}
+				style={({ pressed }) => [
+					styles.button,
+					pressed || busy ? styles.buttonPressed : null,
+				]}
+				onPress={onEnd}
+			>
+				<Text style={styles.buttonText}>End</Text>
+			</Pressable>
+		</View>
 	);
 }
 

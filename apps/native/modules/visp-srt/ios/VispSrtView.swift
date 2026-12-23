@@ -173,11 +173,77 @@ private final class PreviewFrameTap: MediaMixerOutput, @unchecked Sendable {
   func mixer(_ mixer: MediaMixer, didOutput buffer: AVAudioPCMBuffer, when: AVAudioTime) {}
 }
 
+// Cuts the centred, screen-sized part out of the camera image that aspect fill
+// has scaled past the screen, and moves it to the origin, where the GPU
+// renderer composites it. HaishinKit applies fill's `region` only on its CPU
+// path, so without this the GPU path streams the image's bottom or left edge.
+// Registered only while a forced stream shape crops the camera frame; read and
+// written only on the ScreenActor, so the size needs no locking.
+private final class CentreCropEffect: VideoEffect, @unchecked Sendable {
+  var screenSize: CGSize
+
+  init(screenSize: CGSize) {
+    self.screenSize = screenSize
+  }
+
+  func execute(_ image: CIImage) -> CIImage {
+    let extent = image.extent
+    let crop = OutputShapePolicy.centreCrop(
+      imageWidth: extent.width,
+      imageHeight: extent.height,
+      screenWidth: screenSize.width,
+      screenHeight: screenSize.height
+    )
+    let rect = CGRect(
+      x: extent.minX + crop.x,
+      y: extent.minY + crop.y,
+      width: crop.width,
+      height: crop.height
+    )
+    return image
+      .cropped(to: rect)
+      .transformed(by: CGAffineTransform(translationX: -rect.minX, y: -rect.minY))
+  }
+}
+
 @MainActor
 final class VispSrtView: ExpoView {
   let onStateChange = EventDispatcher()
   let onAudioLevel = EventDispatcher()
   let onStats = EventDispatcher()
+
+  /// True on a device with a hinge (iPhone Duo). Gates Duo-only behaviour.
+  var hinged = false {
+    didSet {
+      guard hinged != oldValue else { return }
+      replaceRotationCoordinator()
+      // Returns early while a stream is live (lockedOrientation is set), so it
+      // can only re-pick the preview orientation.
+      applyVideoOrientationIfNeeded()
+    }
+  }
+
+  /// True letterboxes the preview (aspect fit) for the open Duo's picture
+  /// pane. Display only: capture and the encoded picture are untouched.
+  var previewFit = false {
+    didSet {
+      guard previewFit != oldValue else { return }
+      preview.videoGravity = previewFit ? .resizeAspect : .resizeAspectFill
+      preview.setNeedsDisplay()
+    }
+  }
+
+  /// The stream shape picked on an open hinge device. Ignored without a hinge
+  /// (see OutputShapePolicy). A change while live waits for stop(); a change
+  /// while idle only re-sizes the mixer screen and never touches the camera.
+  var outputShape: OutputShape = .auto {
+    didSet {
+      guard outputShape != oldValue, lockedShape == nil else { return }
+      Task { @MainActor [weak self] in
+        await self?.syncVideoMixerPipeline()
+      }
+    }
+  }
 
   private let preview = MTHKView(frame: .zero)
   private var audioInputID: String?
@@ -200,6 +266,10 @@ final class VispSrtView: ExpoView {
   private var lastLinkDegraded: Bool?
   private var lockedOrientation: AVCaptureVideoOrientation?
   private var lastAppliedOrientation: AVCaptureVideoOrientation?
+  /// Set with lockedOrientation in start() and cleared with it in stop(): the
+  /// shape and hinge state of the live stream, so its size cannot move.
+  private var lockedShape: OutputShape?
+  private var lockedHinged = false
   private var mixer: MediaMixer?
   private var chatBitmap: CGImage?
   private var chatCorner = "bottom-left"
@@ -212,6 +282,8 @@ final class VispSrtView: ExpoView {
   private var videoMixerOffscreen: Bool?
   private var liveCaptionsActive = false
   @ScreenActor private var watermarkScreenObject: ImageScreenObject?
+  /// Non-nil exactly while it is registered on the current mixer's screen.
+  @ScreenActor private var centreCropEffect: CentreCropEffect?
   private static let watermarkBitmap = renderWatermarkOverlay()?.cgImage
   private static let chatImageCache = NSCache<NSURL, UIImage>()
   private var retryPolicy = RetryPolicy()
@@ -222,7 +294,17 @@ final class VispSrtView: ExpoView {
   private var videoBitrateCeiling = 3_500_000
   private var targetVideoBitrate = 3_500_000
   private var bondingMode = "off"
-  private var videoDevice: AVCaptureDevice?
+  private var videoDevice: AVCaptureDevice? {
+    didSet {
+      guard hinged else { return }
+      if videoDevice !== oldValue { replaceRotationCoordinator() }
+    }
+  }
+  /// Hinge devices only: the attached camera's `AVCaptureDevice.RotationCoordinator`
+  /// (iOS 17+), typed loosely because a stored property cannot carry an
+  /// availability check. Nil whenever `hinged` is false or no camera is attached.
+  private var rotationCoordinator: NSObject?
+  private var rotationObservation: NSKeyValueObservation?
   private let audioIsolation = AudioIsolationProcessor()
   private let liveCaptions = LiveCaptionsController()
   private var audioInputTask: Task<Void, Never>?
@@ -366,6 +448,9 @@ final class VispSrtView: ExpoView {
       })
       await mixer.startRunning()
       self.mixer = mixer
+      if hinged {
+        applyVideoOrientationIfNeeded()
+      }
       syncAudioInputLoop()
       preview.resetPreviewTiming()
       await applyChatBitmap()
@@ -506,34 +591,75 @@ final class VispSrtView: ExpoView {
     await liveCaptions.stop()
   }
 
-  private func activeScreenSize() -> CGSize {
-    let config = configuration
-    let width = config?.width ?? 1920
-    let height = config?.height ?? 1080
+  /// The orientation, shape and hinge state the mixer screen is sized for.
+  /// While live all three are the ones locked in start().
+  private func activeScreenShape() -> (orientation: OutputOrientation, shape: OutputShape, hinged: Bool) {
     let orientation = lockedOrientation ?? lastAppliedOrientation ?? currentOrientation()
-    let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
-    return landscape
-      ? CGSize(width: width, height: height)
-      : CGSize(width: height, height: width)
+    return (
+      Self.outputOrientation(from: orientation),
+      lockedShape ?? outputShape,
+      lockedShape != nil ? lockedHinged : hinged
+    )
+  }
+
+  /// The size of the mixer screen, and of the encoder (openConnection uses it too).
+  private func activeScreenSize() -> CGSize {
+    let active = activeScreenShape()
+    let size = OutputShapePolicy.screenSize(
+      width: configuration?.width ?? 1920,
+      height: configuration?.height ?? 1080,
+      orientation: active.orientation,
+      shape: active.shape,
+      hinged: active.hinged
+    )
+    return CGSize(width: size.width, height: size.height)
   }
 
   private func syncVideoMixerPipeline() async {
     guard let mixer else { return }
     let hasOverlays =
       chatBitmap != nil || captionsBitmap != nil || (watermarkVisible && Self.watermarkBitmap != nil)
+    let active = activeScreenShape()
+    // ponytail: the crop is taken at the capture resolution, so a 16:9 stream
+    // from the book pose is the middle 1080x608 of a 1080x1920 frame, enlarged.
+    // Capturing at 4K while a crop is active would keep full resolution.
+    let cropsCapture = OutputShapePolicy.cropsCapture(
+      orientation: active.orientation,
+      shape: active.shape,
+      hinged: active.hinged
+    )
+    // Passthrough would send the uncropped camera frame.
+    let offscreen = hasOverlays || cropsCapture
     let targetSize = activeScreenSize()
     let screen = await mixer.screen
-    await Task { @ScreenActor in
+    await Task { @ScreenActor [weak self] in
       if !screen.isGPURendererEnabled {
         screen.isGPURendererEnabled = true
+      }
+      // Fill plus the centre-crop effect only while a crop is active. Without
+      // one the camera object keeps the library default (fit) and no effect,
+      // exactly the pipeline from before stream shapes existed.
+      if cropsCapture {
+        if let effect = self?.centreCropEffect {
+          effect.screenSize = targetSize
+        } else {
+          let effect = CentreCropEffect(screenSize: targetSize)
+          _ = screen.registerVideoEffect(effect)
+          screen.videoTrackGravity = .resizeAspectFill
+          self?.centreCropEffect = effect
+        }
+      } else if let effect = self?.centreCropEffect {
+        _ = screen.unregisterVideoEffect(effect)
+        screen.videoTrackGravity = .resizeAspect
+        self?.centreCropEffect = nil
       }
       if screen.size != targetSize {
         screen.size = targetSize
       }
     }.value
-    if videoMixerOffscreen != hasOverlays {
-      videoMixerOffscreen = hasOverlays
-      await mixer.setVideoMixerSettings(.init(mode: hasOverlays ? .offscreen : .passthrough))
+    if videoMixerOffscreen != offscreen {
+      videoMixerOffscreen = offscreen
+      await mixer.setVideoMixerSettings(.init(mode: offscreen ? .offscreen : .passthrough))
     }
   }
 
@@ -1162,7 +1288,13 @@ final class VispSrtView: ExpoView {
     }
     try device.lockForConfiguration()
     defer { device.unlockForConfiguration() }
-    let point = CGPoint(x: min(1, max(0, x)), y: min(1, max(0, y)))
+    let mapped = PreviewPointPolicy.picturePoint(
+      viewPoint: CGPoint(x: x, y: y),
+      viewSize: bounds.size,
+      pictureSize: activeScreenSize(),
+      fit: previewFit
+    )
+    let point = CGPoint(x: min(1, max(0, mapped.x)), y: min(1, max(0, mapped.y)))
     if device.isFocusPointOfInterestSupported { device.focusPointOfInterest = point }
     if device.isFocusModeSupported(.autoFocus) { device.focusMode = .autoFocus }
     if device.isExposurePointOfInterestSupported { device.exposurePointOfInterest = point }
@@ -1261,6 +1393,8 @@ final class VispSrtView: ExpoView {
     desiredURL = url
     retryPolicy.reset()
     lockedOrientation = currentOrientation()
+    lockedShape = outputShape
+    lockedHinged = hinged
     if let mixer, let lockedOrientation {
       lastAppliedOrientation = lockedOrientation
       await mixer.setVideoOrientation(lockedOrientation)
@@ -1297,6 +1431,7 @@ final class VispSrtView: ExpoView {
     UIApplication.shared.isIdleTimerDisabled = false
     desiredURL = nil
     lockedOrientation = nil
+    lockedShape = nil
     if let mixer {
       let orientation = currentOrientation()
       lastAppliedOrientation = orientation
@@ -1321,12 +1456,9 @@ final class VispSrtView: ExpoView {
     self.connection = connection
     self.stream = stream
 
-    let orientation = lockedOrientation ?? currentOrientation()
-    let landscape = orientation == .landscapeLeft || orientation == .landscapeRight
     let configuration = try resolvedConfiguration()
-    let size = landscape
-      ? CGSize(width: configuration.width, height: configuration.height)
-      : CGSize(width: configuration.height, height: configuration.width)
+    // The mixer screen's size, so the encoded stream is exactly what it draws.
+    let size = activeScreenSize()
 
     do {
       try await stream.setVideoSettings(
@@ -1484,6 +1616,7 @@ final class VispSrtView: ExpoView {
       self?.chatScreenObject = nil
       self?.captionsScreenObject = nil
       self?.watermarkScreenObject = nil
+      self?.centreCropEffect = nil
     }.value
     mixer = nil
     videoDevice = nil
@@ -1736,25 +1869,123 @@ final class VispSrtView: ExpoView {
     return url
   }
 
+  /// The orientation the stream is locked to while live, or the one start()
+  /// would lock to now, named like `AVCaptureVideoOrientation`. Reads state
+  /// only: never touches the session, the mixer or the applied orientation.
+  func captureOrientation() -> String? {
+    switch lockedOrientation ?? currentOrientation() {
+    case .portrait: return "portrait"
+    case .portraitUpsideDown: return "portraitUpsideDown"
+    case .landscapeLeft: return "landscapeLeft"
+    case .landscapeRight: return "landscapeRight"
+    @unknown default: return nil
+    }
+  }
+
   private func currentOrientation() -> AVCaptureVideoOrientation {
-    let layoutLandscape = bounds.width > bounds.height && bounds != .zero
-    if let interfaceOrientation = window?.windowScene?.interfaceOrientation,
-       let orientation = DeviceUtil.videoOrientation(by: interfaceOrientation) {
-      let interfaceLandscape =
-        orientation == .landscapeLeft || orientation == .landscapeRight
-      // Prefer interface orientation when it matches the laid-out aspect. After
-      // lockAsync, layout can update before UIDevice notifications fire.
-      if !layoutLandscape || interfaceLandscape {
-        return orientation
-      }
+    let interface = window?.windowScene.flatMap {
+      DeviceUtil.videoOrientation(by: $0.interfaceOrientation)
     }
-    if layoutLandscape {
-      return .landscapeRight
+    let resolved = OutputOrientationPolicy.resolve(
+      interface: interface.map(Self.outputOrientation(from:)),
+      boundsLandscape: bounds.width > bounds.height && bounds != .zero,
+      boundsPortrait: bounds.height > bounds.width,
+      device: DeviceUtil.videoOrientation(by: UIDevice.current.orientation)
+        .map(Self.outputOrientation(from:)),
+      camera: hinged ? cameraOrientation() : nil,
+      hinged: hinged
+    )
+    return Self.videoOrientation(from: resolved)
+  }
+
+  /// The attached camera's horizon-level orientation, from gravity and how
+  /// that camera is mounted. Nil without a coordinator or a right-angle reading.
+  private func cameraOrientation() -> OutputOrientation? {
+    guard
+      #available(iOS 17.0, *),
+      let coordinator = rotationCoordinator as? AVCaptureDevice.RotationCoordinator
+    else {
+      return nil
     }
-    if bounds.height > bounds.width {
-      return .portrait
+    let angle = Double(coordinator.videoRotationAngleForHorizonLevelCapture)
+    // iOS 27 says per camera which rotation each orientation stands for; a
+    // camera need not be mounted like the rear one (the open Duo's front
+    // camera is 180 degrees off the fixed table).
+    if #available(iOS 27.0, *),
+       let perCamera = OutputOrientation(
+         horizonLevelAngle: angle,
+         uprightAngles: Self.uprightAngles(of: coordinator)
+       )
+    {
+      return perCamera
     }
-    return DeviceUtil.videoOrientation(by: UIDevice.current.orientation) ?? .portrait
+    return OutputOrientation(horizonLevelAngle: angle)
+  }
+
+  @available(iOS 27.0, *)
+  private static func uprightAngles(
+    of coordinator: AVCaptureDevice.RotationCoordinator
+  ) -> CameraUprightAngles {
+    func angle(_ orientation: AVCaptureVideoOrientation) -> Double {
+      Double(coordinator.videoRotationAngleRelative(toDeviceOrientation: orientation))
+    }
+    return CameraUprightAngles(
+      portrait: angle(.portrait),
+      portraitUpsideDown: angle(.portraitUpsideDown),
+      landscapeLeft: angle(.landscapeLeft),
+      landscapeRight: angle(.landscapeRight)
+    )
+  }
+
+  /// Drops the current rotation coordinator and, on a hinge device with a
+  /// camera attached, starts one for that camera. It only reads the camera's
+  /// attitude and never touches the capture session; a new reading goes
+  /// through applyVideoOrientationIfNeeded(), which does nothing while live.
+  private func replaceRotationCoordinator() {
+    rotationObservation?.invalidate()
+    rotationObservation = nil
+    rotationCoordinator = nil
+    guard hinged, let videoDevice, #available(iOS 17.0, *) else {
+      return
+    }
+    let coordinator = AVCaptureDevice.RotationCoordinator(device: videoDevice, previewLayer: nil)
+    // The KVO handler is not main-actor isolated; a main-actor closure is
+    // Sendable, so the handler hops through it without capturing the view.
+    let reapply: @MainActor () -> Void = { [weak self] in
+      self?.applyVideoOrientationIfNeeded()
+    }
+    // .initial: an idle camera switch re-picks the orientation from the new
+    // camera's first reading instead of waiting for the phone to move.
+    rotationObservation = coordinator.observe(
+      \.videoRotationAngleForHorizonLevelCapture,
+      options: [.initial, .new]
+    ) { _, _ in
+      Task { @MainActor in reapply() }
+    }
+    rotationCoordinator = coordinator
+  }
+
+  private static func outputOrientation(from orientation: AVCaptureVideoOrientation)
+    -> OutputOrientation
+  {
+    switch orientation {
+    case .portrait: return .portrait
+    case .portraitUpsideDown: return .portraitUpsideDown
+    case .landscapeLeft: return .landscapeLeft
+    case .landscapeRight: return .landscapeRight
+    @unknown default: return .portrait
+    }
+  }
+
+  private static func videoOrientation(from orientation: OutputOrientation)
+    -> AVCaptureVideoOrientation
+  {
+    switch orientation {
+    case .portrait: return .portrait
+    case .portraitUpsideDown: return .portraitUpsideDown
+    case .landscapeLeft: return .landscapeLeft
+    case .landscapeRight: return .landscapeRight
+    }
   }
 
   private func applyVideoOrientationIfNeeded() {

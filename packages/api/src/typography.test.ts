@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TypographyDocument } from "./typography";
-import { captionSubtitles } from "./typography-captions";
+import { captionSubtitles, exportVideoFilter } from "./typography-captions";
 
 const document: TypographyDocument = {
 	version: 1,
@@ -100,3 +100,92 @@ test.skipIf(!hasAss)(
 		}
 	},
 );
+
+test("only HDR sources are tone-mapped", () => {
+	for (const transfer of ["bt709", "unknown", ""])
+		expect(exportVideoFilter(transfer, "c.ass", "fonts")).not.toContain(
+			"tonemap",
+		);
+	for (const transfer of ["arib-std-b67", "smpte2084"])
+		expect(exportVideoFilter(transfer, "c.ass", "fonts")).toContain("tonemap");
+});
+
+// Phones and most players only decode 8-bit H.264; iPhones record 10-bit HDR.
+test.skipIf(!hasAss)(
+	"10-bit and HDR sources export as 8-bit SDR",
+	() => {
+		const directory = mkdtempSync(join(tmpdir(), "typography-export-test-"));
+		const captions = join(directory, "captions.ass");
+		const output = join(directory, "export.mp4");
+		writeFileSync(captions, captionSubtitles(document));
+		try {
+			for (const transfer of ["bt709", "arib-std-b67", "smpte2084"]) {
+				const color = transfer === "bt709" ? "bt709" : "bt2020";
+				const matrix = transfer === "bt709" ? "bt709" : "bt2020nc";
+				const result = spawnSync("ffmpeg", [
+					"-y",
+					"-loglevel",
+					"error",
+					"-f",
+					"lavfi",
+					"-i",
+					"testsrc2=s=360x640:r=5:d=1",
+					"-vf",
+					`format=yuv420p10le,setparams=color_primaries=${color}:color_trc=${transfer}:colorspace=${matrix}:range=tv,${exportVideoFilter(transfer, captions, directory)}`,
+					"-c:v",
+					"libx264",
+					"-preset",
+					"ultrafast",
+					output,
+				]);
+				expect(result.stderr.toString()).toBe("");
+				const probe = spawnSync("ffprobe", [
+					"-v",
+					"error",
+					"-show_entries",
+					"stream=pix_fmt,color_transfer",
+					"-of",
+					"csv=p=0",
+					output,
+				]);
+				expect(probe.stdout.toString().trim()).toBe("yuv420p,bt709");
+			}
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
+	},
+	60_000,
+);
+
+test.skipIf(!hasAss)("HDR sources keep their brightness", () => {
+	const directory = mkdtempSync(join(tmpdir(), "typography-tone-test-"));
+	const captions = join(directory, "captions.ass");
+	writeFileSync(captions, captionSubtitles(document));
+	try {
+		const frame = spawnSync(
+			"ffmpeg",
+			[
+				"-loglevel",
+				"error",
+				"-f",
+				"lavfi",
+				"-i",
+				"color=0xBDBDBD:s=360x640:d=1",
+				"-vf",
+				`format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv,zscale=t=linear:npl=203,format=gbrpf32le,zscale=p=bt2020:t=arib-std-b67:m=bt2020nc:r=tv:npl=203,format=yuv420p10le,${exportVideoFilter("arib-std-b67", captions, directory)}`,
+				"-frames:v",
+				"1",
+				"-pix_fmt",
+				"gray",
+				"-f",
+				"rawvideo",
+				"-",
+			],
+			{ maxBuffer: 4 * 1024 * 1024 },
+		);
+		expect(frame.stderr.toString()).toBe("");
+		expect(Math.abs((frame.stdout[0] ?? 0) - 0xbd)).toBeLessThan(20);
+	} finally {
+		rmSync(directory, { recursive: true, force: true });
+	}
+});

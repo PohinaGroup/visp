@@ -182,3 +182,18 @@ export function visibleAlerts(
 			),
 		}));
 }
+
+/** The most the open Duo's docked chat lists. */
+export const DOCKED_CHAT_LIMIT = 50;
+
+/**
+ * The docked chat lists the most recent messages the app holds, newest last,
+ * without the floating overlay's age-out and fade.
+ */
+export function dockedChatMessages(
+	messages: Array<ChatMessage & { receivedAt: number }>,
+): VisibleChatMessage[] {
+	return messages
+		.slice(-DOCKED_CHAT_LIMIT)
+		.map((message) => ({ ...message, opacity: 1 }));
+}

@@ -59,6 +59,18 @@ final class VispSrtModule: Module {
     }
 
     View(VispSrtView.self) {
+      Prop("hinged") { (view: VispSrtView, value: Bool) in
+        view.hinged = value
+      }
+
+      Prop("previewFit") { (view: VispSrtView, value: Bool) in
+        view.previewFit = value
+      }
+
+      Prop("outputShape") { (view: VispSrtView, value: String?) in
+        view.outputShape = value.flatMap(OutputShape.init(rawValue:)) ?? .auto
+      }
+
       Events("onStateChange", "onAudioLevel", "onStats")
 
       AsyncFunction("configure") { (
@@ -137,6 +149,10 @@ final class VispSrtModule: Module {
 
       AsyncFunction("getCapabilities") { (view: VispSrtView) in
         try await view.capabilities()
+      }
+
+      AsyncFunction("getCaptureOrientation") { (view: VispSrtView) -> String? in
+        await view.captureOrientation()
       }
 
       AsyncFunction("prepare") { (view: VispSrtView) in

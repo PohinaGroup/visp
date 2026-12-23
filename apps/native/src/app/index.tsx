@@ -1,6 +1,6 @@
 import type { DirectProvider } from "@VISP/api/direct";
 import { videoBitrateCeilingKbps } from "@VISP/api/link-stats";
-import * as ScreenOrientation from "expo-screen-orientation";
+import type * as ScreenOrientation from "expo-screen-orientation";
 import { StatusBar } from "expo-status-bar";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -13,11 +13,13 @@ import {
 	useWindowDimensions,
 	View,
 } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type {
 	AudioInputCapability,
 	AudioLevelEvent,
 	BondingMode,
 	CameraCapability,
+	CaptureOrientation,
 	StreamState,
 	StreamStateEvent,
 	VideoConfiguration,
@@ -35,9 +37,21 @@ import {
 } from "../components/direct-viewer-overlay";
 import { EmbeddedChatOverlayBridge } from "../components/embedded-chat-overlay-bridge";
 import { FloatingChatLayer } from "../components/floating-chat-layer";
-import type { ObsStatus } from "../components/obs-control-button";
-import { StreamCameraControls } from "../components/stream-camera-controls";
+import {
+	PocketCollapseButton,
+	PocketControls,
+} from "../components/pocket-controls";
+import {
+	StreamCameraControls,
+	type StreamCameraControlsProps,
+} from "../components/stream-camera-controls";
+import {
+	DeckChat,
+	PictureControls,
+	StreamDeck,
+} from "../components/stream-deck";
 import { StreamInfoSheet } from "../components/stream-info-sheet";
+import { StreamPanes } from "../components/stream-panes";
 import { streamScreenStyles as styles } from "../components/stream-screen.styles";
 import {
 	brbHoldingProviders,
@@ -74,9 +88,29 @@ import {
 	configureVideoCapture,
 	resolvePublishPathId,
 } from "../lib/configure-video-capture";
+import { useHingeDevice } from "../lib/hinge";
+import { isHingeOpen, showOrientationButton } from "../lib/hinge-state";
 import { useLiveChat } from "../lib/live-chat";
 import { lowLatencyStreamUrl } from "../lib/low-latency";
+import { obsControlEnabled } from "../lib/obs-control-enabled";
+import {
+	lockGoLiveOrientation,
+	restoreOrientationLockAfterStop,
+	rotateOrientationLock,
+	syncHingeLock,
+} from "../lib/orientation-lock";
+import {
+	effectiveOutputShape,
+	nextOutputShape,
+	type OutputShape,
+} from "../lib/output-shape";
+import { keepPaneSize, pictureFrame } from "../lib/picture-frame";
 import { IS_WEB } from "../lib/platform";
+import {
+	pickPocketView,
+	pickStreamControls,
+	pickStreamLayout,
+} from "../lib/stream-layout";
 import { isPublishing, isStreamSession } from "../lib/stream-state";
 import {
 	deleteStreamUrl,
@@ -91,6 +125,7 @@ import {
 import { useAfterMount } from "../lib/use-after-mount";
 import { useFirstLiveTracking } from "../lib/use-first-live-tracking";
 import { useLinkStatsReporter } from "../lib/use-link-stats-reporter";
+import { useObsControl } from "../lib/use-obs-control";
 import { useStreamAccount } from "../lib/use-stream-account";
 import { useStreamSettingsModel } from "../lib/use-stream-settings-model";
 import { useStreamSpeechFeatures } from "../lib/use-stream-speech-features";
@@ -99,30 +134,6 @@ import { useWatermark } from "../lib/use-watermark";
 
 const afterPaint = () =>
 	new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
-
-const isLandscapeOrientation = (orientation: ScreenOrientation.Orientation) =>
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT ||
-	orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT;
-
-async function lockCurrentOrientation() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		orientation === ScreenOrientation.Orientation.LANDSCAPE_LEFT
-			? ScreenOrientation.OrientationLock.LANDSCAPE_LEFT
-			: orientation === ScreenOrientation.Orientation.LANDSCAPE_RIGHT
-				? ScreenOrientation.OrientationLock.LANDSCAPE_RIGHT
-				: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
-
-async function restoreGeneralOrientationLock() {
-	const orientation = await ScreenOrientation.getOrientationAsync();
-	await ScreenOrientation.lockAsync(
-		isLandscapeOrientation(orientation)
-			? ScreenOrientation.OrientationLock.LANDSCAPE
-			: ScreenOrientation.OrientationLock.PORTRAIT_UP,
-	);
-}
 
 type StopChoice = "cancel" | "card" | "end";
 
@@ -230,6 +241,21 @@ function confirmHandover(message: string) {
 
 export default function Index() {
 	const window = useWindowDimensions();
+	const { hinged, status: hingeStatus } = useHingeDevice();
+	const orientationButtonHidden = !showOrientationButton(hinged, hingeStatus);
+	// The app holds an interface lock only while a hinge device is closed. The
+	// lock wanted on the outer display is kept here while the hinge is open.
+	const hingeOpen = hinged && isHingeOpen(hingeStatus);
+	const hingeOpenRef = useRef(hingeOpen);
+	hingeOpenRef.current = hingeOpen;
+	const wantedLock = useRef<ScreenOrientation.OrientationLock | undefined>(
+		undefined,
+	);
+	useEffect(() => {
+		if (!hinged) return;
+		void syncHingeLock(hingeOpen, wantedLock.current);
+	}, [hinged, hingeOpen]);
+	const insets = useSafeAreaInsets();
 	const cameraRef = useRef<VispSrtViewRef>(null);
 	const [cameraNode, setCameraNode] = useState<VispSrtViewRef | null>(null);
 	const attachCamera = useCallback((node: VispSrtViewRef | null) => {
@@ -243,7 +269,7 @@ export default function Index() {
 	const userId = session?.user.id;
 	const streamOwner = streamOwnerId(userId);
 	const [appState, setAppState] = useState<AppStateStatus>(
-		AppState.currentState,
+		(AppState.currentState as AppStateStatus | null | undefined) ?? "active",
 	);
 	const [audioTier, setAudioTier] = useState<AudioTier>(0);
 	const [audioMuted, setAudioMuted] = useState(false);
@@ -260,7 +286,6 @@ export default function Index() {
 	const [imageStabilizationEnabled, setImageStabilizationEnabled] =
 		useState<boolean>();
 	const [message, setMessage] = useState<string>();
-	const [obsStatus, setObsStatus] = useState<ObsStatus>();
 	const [liveStartedAt, setLiveStartedAt] = useState<number>();
 	const [previewing, setPreviewing] = useState(false);
 	// A manual-URL user is never routed back to the sign-in screen on its own:
@@ -275,6 +300,41 @@ export default function Index() {
 	const [selectedZoom, setSelectedZoom] = useState(1);
 	const [signingIn, setSigningIn] = useState<SignInProvider>();
 	const [state, setState] = useState<StreamState>("idle");
+	const layout = pickStreamLayout({
+		hinged,
+		hingeStatus,
+		windowWidth: window.width,
+		inSession: isStreamSession(state),
+	});
+	const panes = layout === "panes";
+	// The picture pane's size from its own layout. Cleared on leaving the
+	// panes, so a return never starts from a stale frame. A pose change inside
+	// the panes keeps it: the old size shows for a moment and the pane's next
+	// layout event replaces it, where clearing it could leave the overlay up
+	// if that event came before the window size changed.
+	const [picturePaneSize, setPicturePaneSize] = useState<{
+		height: number;
+		width: number;
+	} | null>(null);
+	if (!panes && picturePaneSize) setPicturePaneSize(null);
+	const reportPictureSize = useCallback(
+		(size: { height: number; width: number }) =>
+			setPicturePaneSize((current) => keepPaneSize(current, size)),
+		[],
+	);
+	// Folded and live: the reduced controls. Collapses on leaving the pocket
+	// layout, so the next fold starts reduced.
+	const [pocketExpanded, setPocketExpanded] = useState(false);
+	if (layout !== "pocket" && pocketExpanded) setPocketExpanded(false);
+	const pocketView = pickPocketView(layout, pocketExpanded);
+	// The open Duo's stream shape. Kept across folds; sent only in the panes.
+	const [outputShape, setOutputShape] = useState<OutputShape>("auto");
+	// The shape the session started with: what the native view locked at start
+	// and what the deck labels, in every layout, until the session ends.
+	const [sessionShape, setSessionShape] = useState<OutputShape>();
+	const sawSession = useRef(false);
+	// The capture orientation the go-live lock was taken from, for the stop.
+	const goLiveLockedFrom = useRef<CaptureOrientation | undefined>(undefined);
 	const [preflighting, setPreflighting] = useState(false);
 	const [reconnectAttempt, setReconnectAttempt] = useState<number>();
 	const [reconnectStartedAt, setReconnectStartedAt] = useState<number>();
@@ -285,11 +345,6 @@ export default function Index() {
 		if (!spinning) {
 			toastTimer.current = setTimeout(() => setToast(undefined), 2500);
 		}
-	}, []);
-	const onSetObsStatus = useCallback((next: ObsStatus | undefined) => {
-		setObsStatus((current) =>
-			JSON.stringify(current) === JSON.stringify(next) ? current : next,
-		);
 	}, []);
 	const streamAccount = useStreamAccount({
 		sessionPending,
@@ -457,13 +512,31 @@ export default function Index() {
 		[directProviders, viewerCounts],
 	);
 
+	// Above every early return and layout: the OBS poll, scene sheet and Watch
+	// command listener must outlive the control tree. `enabled` is the condition
+	// under which that tree rendered ObsControls.
+	const obsControl = useObsControl({
+		enabled: obsControlEnabled({
+			awaitingAutoProvision,
+			bondingModeReady: bondingMode !== undefined,
+			editing,
+			imageStabilizationReady: imageStabilizationEnabled !== undefined,
+			previewing,
+			provisioning,
+			sessionPending,
+			signedIn: Boolean(session),
+			streamUrl,
+		}),
+		onError: showToast,
+	});
+
 	useWatchSnapshotSync({
 		audioTier,
 		configuration,
 		liveStartedAt,
 		message,
 		messages: liveChat.recentMessages,
-		obs: session ? obsStatus : undefined,
+		obs: session ? obsControl.status : undefined,
 		reconnectAttempt,
 		state,
 		statuses: liveChat.statuses,
@@ -608,6 +681,12 @@ export default function Index() {
 	const onStateChangeRaw = useCallback(
 		({ nativeEvent }: { nativeEvent: StreamStateEvent }) => {
 			setState(nativeEvent.state);
+			if (isStreamSession(nativeEvent.state)) {
+				sawSession.current = true;
+			} else if (sawSession.current) {
+				sawSession.current = false;
+				setSessionShape(undefined);
+			}
 			setErrorCode(nativeEvent.code);
 			setReconnectAttempt(
 				nativeEvent.state === "reconnecting" ? nativeEvent.attempt : undefined,
@@ -764,7 +843,14 @@ export default function Index() {
 				if (choice === "cancel") return;
 				setToast(undefined);
 				await cameraRef.current?.stop();
-				await restoreGeneralOrientationLock();
+				wantedLock.current = (
+					await restoreOrientationLockAfterStop(
+						goLiveLockedFrom.current,
+						hingeOpenRef.current,
+					)
+				).wanted;
+				goLiveLockedFrom.current = undefined;
+				setSessionShape(undefined);
 				if (choice === "end" && holdPossible && publishPathId) {
 					await endBrb(publishPathId);
 				}
@@ -826,7 +912,14 @@ export default function Index() {
 						await lowLatencyStreamUrl(streamUrl, publishPath?.relay.pingUrl)
 					).url;
 				}
-				await lockCurrentOrientation();
+				setSessionShape(effectiveOutputShape(outputShape, layout));
+				const goLive = await lockGoLiveOrientation(
+					hinged,
+					cameraRef.current,
+					() => hingeOpenRef.current,
+				);
+				goLiveLockedFrom.current = goLive.from;
+				wantedLock.current = goLive.wanted;
 				restoreOrientationOnFailure = true;
 				await cameraRef.current?.start(startUrl);
 				restoreOrientationOnFailure = false;
@@ -836,7 +929,14 @@ export default function Index() {
 			}
 		} catch (error) {
 			if (restoreOrientationOnFailure) {
-				await restoreGeneralOrientationLock().catch(() => undefined);
+				wantedLock.current = (
+					await restoreOrientationLockAfterStop(
+						goLiveLockedFrom.current,
+						hingeOpenRef.current,
+					)
+				).wanted;
+				goLiveLockedFrom.current = undefined;
+				setSessionShape(undefined);
 			}
 			showToast(
 				error instanceof Error
@@ -854,7 +954,10 @@ export default function Index() {
 		directProviders.length,
 		effectiveBondingMode,
 		endBrb,
+		hinged,
+		layout,
 		lowLatency,
+		outputShape,
 		publishPath?.relay.pingUrl,
 		publishPathId,
 		refreshDirectOutputs,
@@ -871,16 +974,18 @@ export default function Index() {
 			return;
 		}
 		try {
-			const orientation = await ScreenOrientation.getOrientationAsync();
-			const isLandscape = isLandscapeOrientation(orientation);
-			await ScreenOrientation.lockAsync(
-				isLandscape
-					? ScreenOrientation.OrientationLock.PORTRAIT_UP
-					: ScreenOrientation.OrientationLock.LANDSCAPE,
-			);
+			wantedLock.current = await rotateOrientationLock(hingeOpenRef.current);
 		} catch {
 			showToast("Orientation could not be changed");
 		}
+	}, [showToast, state]);
+
+	const cycleOutputShape = useCallback(() => {
+		if (isStreamSession(state)) {
+			showToast("You cannot change the stream shape during a stream");
+			return;
+		}
+		setOutputShape(nextOutputShape);
 	}, [showToast, state]);
 
 	const applyConfiguration = useCallback(
@@ -1268,91 +1373,201 @@ export default function Index() {
 	}
 
 	const streaming = isStreamSession(state);
+	const controlProps: StreamCameraControlsProps = {
+		actionPending: preflighting,
+		audioMuted,
+		activeMicrophoneName: selectedAudioInputName,
+		audioTier,
+		audioWarning,
+		bondingMode: effectiveBondingMode,
+		cameraSwitchDisabled,
+		cameras,
+		chatVisible: Boolean(session && chatOverlayMode !== "hidden"),
+		configuration,
+		destinationError: directPath ? directFailureSummary(directPath) : undefined,
+		destinationHint: noPlatformOutput
+			? state === "live"
+				? "Only VISP receives this stream. To go live on Twitch, Kick, or YouTube, stop, then tap here and add it under Stream to. Streaming through OBS? Nothing to do."
+				: "Not connected to Twitch, Kick, or YouTube yet. Tap to add one under Stream to. Streaming through OBS? Nothing to do."
+			: undefined,
+		destinationStatus:
+			state === "live" && !noPlatformOutput
+				? directPath && directStateSummary(directPath) !== "No direct output"
+					? directStateSummary(directPath)
+					: "Relay connected. Destination status unavailable."
+				: undefined,
+		errorCode,
+		exposureBias,
+		focusExposureLocked,
+		hinged,
+		imageStabilizationActive: imageStabilizationEnabled,
+		linkStats,
+		linkStatsFresh,
+		message,
+		obsControl,
+		onEditUrl: () => {
+			setDraft("");
+			setEditing(true);
+		},
+		onCycleOutputShape: cycleOutputShape,
+		onExitPreview: () => setPreviewing(false),
+		onFocusAt: (x, y) => void focusAt(x, y),
+		onFlipCamera: flipCamera,
+		onOpenInfo: () => setStreamInfoOpen(true),
+		onOpenSettings: openSettings,
+		onSelectZoom: (level) => void selectZoom(level),
+		onSetExposureBias: (bias) => void setCameraExposureBias(bias),
+		onToggleFocusExposureLock: () => void toggleFocusExposureLock(),
+		onToggleMute: () => void toggleMute(),
+		onToggleOrientation: () => void toggleOrientation(),
+		onToggleStream: () => void toggleStream(),
+		orientationButtonHidden,
+		outputShape: sessionShape ?? outputShape,
+		qualityFallbackRecommended,
+		reconnectStartedAt,
+		selectedZoom,
+		signedIn: Boolean(session),
+		state,
+		streaming,
+		streamUrl,
+		streamStartedAt: liveStartedAt,
+		videoBitrateCeilingKbps: videoBitrateCeiling,
+	};
+	const brbHoldProviders = streaming ? [] : holdingProviders;
+	const endBrbHold = () => {
+		if (publishPathId) void endBrb(publishPathId);
+	};
+	// Null until the picture pane has a size: the camera stays full screen,
+	// so the preview never has a zero frame. Always null off the panes.
+	const cameraFrame = panes ? pictureFrame(picturePaneSize, insets) : null;
+	// The overlay stays until the picture has a frame, so the controls (Stop
+	// among them) never vanish while the pane host is still being measured.
+	const deckShown = pickStreamControls(layout, cameraFrame) === "panes";
+	const deckAlerts = chatEnabled && chatPreferences.alerts;
+	const deckMessages = chatOverlayMode !== "hidden";
 	return (
 		<View style={styles.container}>
-			<StatusBar style="light" />
+			<StatusBar
+				style="light"
+				verticalBarBehaviorIOS={hinged ? "disabled" : undefined}
+			/>
+			{/*
+			 * The pane host's slot, before the camera so the camera draws above
+			 * it. The wrapper exists for the whole life of a hinge device and is
+			 * never flattened, so switching layouts changes only its children and
+			 * never the camera view's siblings. Off a hinge device it is absent.
+			 */}
+			{hinged ? (
+				<View
+					collapsable={false}
+					pointerEvents="box-none"
+					style={StyleSheet.absoluteFill}
+				>
+					{panes ? (
+						<StreamPanes
+							deck={
+								deckShown ? (
+									<StreamDeck
+										{...controlProps}
+										brbHold={{
+											busy: preflighting,
+											onEnd: endBrbHold,
+											providers: brbHoldProviders,
+										}}
+										chat={
+											deckAlerts || deckMessages ? (
+												<DeckChat
+													alerts={deckAlerts ? liveChat.alerts : undefined}
+													messages={
+														deckMessages ? liveChat.messages : undefined
+													}
+												/>
+											) : null
+										}
+										viewers={{
+											active: viewerActive,
+											counts: viewerCounts,
+											providers: directProviders,
+										}}
+									/>
+								) : null
+							}
+							onPictureSize={reportPictureSize}
+						/>
+					) : null}
+				</View>
+			) : null}
 			<VispSrtView
+				hinged={hinged}
 				onAudioLevel={onAudioLevel}
 				onStateChange={onStateChange}
 				onStats={onStats}
+				outputShape={effectiveOutputShape(outputShape, layout, sessionShape)}
+				previewFit={cameraFrame !== null}
 				ref={attachCamera}
-				style={StyleSheet.absoluteFill}
-			/>
-			<StreamCameraControls
-				actionPending={preflighting}
-				audioMuted={audioMuted}
-				activeMicrophoneName={selectedAudioInputName}
-				audioTier={audioTier}
-				audioWarning={audioWarning}
-				bondingMode={effectiveBondingMode}
-				cameraSwitchDisabled={cameraSwitchDisabled}
-				cameras={cameras}
-				chatVisible={Boolean(session && chatOverlayMode !== "hidden")}
-				configuration={configuration}
-				destinationError={
-					directPath ? directFailureSummary(directPath) : undefined
+				style={
+					cameraFrame
+						? {
+								height: cameraFrame.height,
+								left: cameraFrame.x,
+								position: "absolute",
+								top: cameraFrame.y,
+								width: cameraFrame.width,
+							}
+						: StyleSheet.absoluteFill
 				}
-				destinationHint={
-					noPlatformOutput
-						? state === "live"
-							? "Only VISP receives this stream. To go live on Twitch, Kick, or YouTube, stop, then tap here and add it under Stream to. Streaming through OBS? Nothing to do."
-							: "Not connected to Twitch, Kick, or YouTube yet. Tap to add one under Stream to. Streaming through OBS? Nothing to do."
-						: undefined
-				}
-				destinationStatus={
-					state === "live" && !noPlatformOutput
-						? directPath &&
-							directStateSummary(directPath) !== "No direct output"
-							? directStateSummary(directPath)
-							: "Relay connected. Destination status unavailable."
-						: undefined
-				}
-				errorCode={errorCode}
-				exposureBias={exposureBias}
-				focusExposureLocked={focusExposureLocked}
-				imageStabilizationActive={imageStabilizationEnabled}
-				linkStats={linkStats}
-				linkStatsFresh={linkStatsFresh}
-				message={message}
-				onEditUrl={() => {
-					setDraft("");
-					setEditing(true);
-				}}
-				onExitPreview={() => setPreviewing(false)}
-				onFocusAt={(x, y) => void focusAt(x, y)}
-				onFlipCamera={flipCamera}
-				onOpenInfo={() => setStreamInfoOpen(true)}
-				onOpenSettings={openSettings}
-				onSelectZoom={(level) => void selectZoom(level)}
-				onSetExposureBias={(bias) => void setCameraExposureBias(bias)}
-				onToggleFocusExposureLock={() => void toggleFocusExposureLock()}
-				onSetObsStatus={onSetObsStatus}
-				onToggleMute={() => void toggleMute()}
-				onToggleOrientation={() => void toggleOrientation()}
-				onToggleStream={() => void toggleStream()}
-				qualityFallbackRecommended={qualityFallbackRecommended}
-				reconnectStartedAt={reconnectStartedAt}
-				selectedZoom={selectedZoom}
-				showToast={showToast}
-				signedIn={Boolean(session)}
-				state={state}
-				streaming={streaming}
-				streamUrl={streamUrl}
-				streamStartedAt={liveStartedAt}
-				videoBitrateCeilingKbps={videoBitrateCeiling}
 			/>
-			<DirectViewerOverlay
-				active={viewerActive}
-				counts={viewerCounts}
-				providers={directProviders}
-			/>
-			<BrbHoldBanner
-				busy={preflighting}
-				providers={streaming ? [] : holdingProviders}
-				onEnd={() => {
-					if (publishPathId) void endBrb(publishPathId);
-				}}
-			/>
+			{deckShown && cameraFrame ? (
+				<PictureControls {...controlProps} frame={cameraFrame} />
+			) : pocketView === "pocket" ? (
+				<PocketControls
+					actionPending={preflighting}
+					audioMuted={audioMuted}
+					audioTier={audioTier}
+					audioWarning={controlProps.audioWarning}
+					destinationError={controlProps.destinationError}
+					liveStartedAt={liveStartedAt}
+					obsScene={
+						session && obsControl.status?.configured
+							? obsControl.status.currentScene
+							: null
+					}
+					onExpand={() => setPocketExpanded(true)}
+					onOpenSettings={controlProps.onOpenSettings}
+					onToggleMute={controlProps.onToggleMute}
+					onToggleStream={controlProps.onToggleStream}
+					qualityFallbackRecommended={controlProps.qualityFallbackRecommended}
+					reconnectStartedAt={reconnectStartedAt}
+					state={state}
+					streamUrl={streamUrl}
+					viewers={{
+						active: viewerActive,
+						counts: viewerCounts,
+						providers: directProviders,
+					}}
+				/>
+			) : (
+				<StreamCameraControls {...controlProps} />
+			)}
+			{pocketView === "expanded" ? (
+				<PocketCollapseButton onPress={() => setPocketExpanded(false)} />
+			) : null}
+			{deckShown || pocketView === "pocket" ? null : (
+				<DirectViewerOverlay
+					active={viewerActive}
+					counts={viewerCounts}
+					hinged={hinged}
+					providers={directProviders}
+				/>
+			)}
+			{deckShown ? null : (
+				<BrbHoldBanner
+					busy={preflighting}
+					hinged={hinged}
+					providers={brbHoldProviders}
+					onEnd={endBrbHold}
+				/>
+			)}
 			<EmbeddedChatOverlayBridge
 				cameraRef={cameraRef}
 				corner={chatPreferences.corner}
@@ -1363,9 +1578,10 @@ export default function Index() {
 				}
 				messages={liveChat.messages}
 			/>
-			{chatOverlayMode === "floating" ? (
+			{chatOverlayMode === "floating" && !deckShown ? (
 				<FloatingChatLayer
 					disappearingMessages={chatPreferences.disappearingMessages}
+					hinged={hinged}
 					messages={liveChat.messages}
 					onPositionChange={(position) =>
 						updateChatPreferences((current) => ({
@@ -1376,14 +1592,24 @@ export default function Index() {
 					position={chatPreferences.floating[orientation]}
 				/>
 			) : null}
-			{chatEnabled && chatPreferences.alerts ? (
-				<AlertBanner alerts={liveChat.alerts} />
+			{chatEnabled && chatPreferences.alerts && !deckShown ? (
+				<AlertBanner alerts={liveChat.alerts} hinged={hinged} />
 			) : null}
 			{toast ? (
 				<View
 					accessibilityLiveRegion="polite"
 					pointerEvents="none"
-					style={styles.toast}
+					style={
+						hinged
+							? [
+									styles.toast,
+									{
+										left: styles.toast.left + insets.left,
+										right: styles.toast.right + insets.right,
+									},
+								]
+							: styles.toast
+					}
 				>
 					<View style={styles.toastContent}>
 						{toast.spinning ? (
