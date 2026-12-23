@@ -7,7 +7,9 @@ import {
 	MAX_TYPOGRAPHY_PROJECTS,
 	requestTypographyExport,
 	requeueStaleTypographyJobs,
+	saveTypographyProject,
 	TypographyError,
+	typographyExportUrl,
 } from "@VISP/api/typography";
 import { db } from "@VISP/db";
 import {
@@ -162,6 +164,66 @@ integration("typography limits", () => {
 			transaction.mockRestore();
 			head.mockRestore();
 		}
+	});
+
+	test("a failed transcription can run again without a new upload", async () => {
+		const id = await addProject("processing");
+		expect(await claimTypographyUpload(OWNER, id)).toBe(false);
+		await db
+			.update(typographyProject)
+			.set({ state: "failed" })
+			.where(eq(typographyProject.id, id));
+		expect(await claimTypographyUpload(OWNER, id)).toBe(true);
+		expect(await claimTypographyUpload(OWNER, id)).toBe(false);
+	});
+
+	test("saves never erase a transcript and retire the old export", async () => {
+		const word = {
+			id: "1",
+			text: "hi",
+			start: 0,
+			end: 1,
+			emphasis: 0,
+			group: 0,
+		};
+		const document = {
+			version: 1 as const,
+			words: [word],
+			style: "Hormozi",
+			intensity: 50,
+			hook: "",
+			captionY: 62,
+		};
+		const processing = await addProject("processing");
+		expect(
+			await refusal(saveTypographyProject(OWNER, processing, document)),
+		).toBe(409);
+		const id = await addProject("ready");
+		await saveTypographyProject(OWNER, id, document);
+		expect(
+			await refusal(
+				saveTypographyProject(OWNER, id, { ...document, words: [] }),
+			),
+		).toBe(409);
+		const row = () =>
+			db.query.typographyProject.findFirst({
+				where: eq(typographyProject.id, id),
+			});
+		expect((await row())?.document).toEqual(document);
+
+		await db
+			.update(typographyProject)
+			.set({ exportKey: "typography/old.mp4" })
+			.where(eq(typographyProject.id, id));
+		await db.insert(typographyJob).values({
+			id: randomUUID(),
+			projectId: id,
+			kind: "export",
+			state: "completed",
+		});
+		expect(await typographyExportUrl(OWNER, id)).toContain("old.mp4");
+		await saveTypographyProject(OWNER, id, { ...document, hook: "NEW" });
+		expect(await refusal(typographyExportUrl(OWNER, id))).toBe(409);
 	});
 
 	test("export refuses while a render is queued or running", async () => {

@@ -52,6 +52,8 @@ struct WatchStreamSnapshot: Codable, Equatable {
 struct WatchChatSnapshot: Codable, Equatable {
   let statuses: [String: String]
   let messages: [WatchChatMessage]
+  /// The phone's chat overlay is hidden. Missing from older snapshots.
+  let hidden: Bool?
 }
 
 struct WatchChatMessage: Codable, Equatable, Identifiable {

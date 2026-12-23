@@ -86,4 +86,18 @@ describe("watch snapshot", () => {
 		expect(JSON.stringify(snapshot)).not.toContain("example.test");
 		expect(JSON.stringify(snapshot)).not.toContain("opacity");
 	});
+
+	test("marks chat hidden without dropping its messages", () => {
+		const input = {
+			audioTier: 0 as const,
+			messages: [message("1")],
+			state: "idle" as const,
+			statuses: {},
+		};
+
+		expect(buildWatchSnapshot(input).chat.hidden).toBe(false);
+		const hidden = buildWatchSnapshot({ ...input, chatHidden: true });
+		expect(hidden.chat.hidden).toBe(true);
+		expect(hidden.chat.messages.map(({ id }) => id)).toEqual(["1"]);
+	});
 });

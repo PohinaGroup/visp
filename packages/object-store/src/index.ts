@@ -12,6 +12,8 @@ export type ObjectStoreConfig = {
 export type PresignOptions = {
 	expiresIn: number;
 	method: "GET" | "PUT" | "HEAD" | "DELETE";
+	/** Makes browsers save the object under this name instead of opening it. */
+	downloadName?: string;
 };
 
 export type ObjectStat = {
@@ -165,6 +167,11 @@ export function createObjectStore(config: ObjectStoreConfig) {
 		async presign(key: string, options: PresignOptions): Promise<string> {
 			const url = new URL(objectUrl(key));
 			url.searchParams.set("X-Amz-Expires", String(options.expiresIn));
+			if (options.downloadName)
+				url.searchParams.set(
+					"response-content-disposition",
+					`attachment; filename*=UTF-8''${encodeURIComponent(options.downloadName).replace(/['()*]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`)}`,
+				);
 			const signed = await aws.sign(url.toString(), {
 				method: options.method,
 				aws: {

@@ -21,28 +21,6 @@ private final class PictureInPictureVideoView: UIView {
   }
 }
 
-private final class PictureInPictureFrameTap: MediaMixerOutput, @unchecked Sendable {
-  let videoTrackId: UInt8? = UInt8.max
-  let audioTrackId: UInt8? = nil
-
-  private let layer: AVSampleBufferDisplayLayer
-
-  init(layer: AVSampleBufferDisplayLayer) {
-    self.layer = layer
-  }
-
-  func mixer(_ mixer: MediaMixer, didOutput sampleBuffer: CMSampleBuffer) {
-    if layer.status == .failed {
-      layer.flush()
-    }
-    layer.enqueue(sampleBuffer)
-  }
-
-  func selectTrack(_ id: UInt8?, mediaType: CMFormatDescription.MediaType) async {}
-
-  func mixer(_ mixer: MediaMixer, didOutput buffer: AVAudioPCMBuffer, when: AVAudioTime) {}
-}
-
 // Uses AVPictureInPictureVideoCallViewController so the camera can keep
 // publishing while the app is backgrounded in PiP. That path requires the
 // `voip` UIBackgroundMode in Info.plist / app.json — do not remove it.
@@ -63,7 +41,7 @@ final class PictureInPictureCoordinator: NSObject, @preconcurrency AVPictureInPi
   }
 
   private var controller: AVPictureInPictureController?
-  private var frameTap: PictureInPictureFrameTap?
+  private var frameTap: DisplayLayerFrameTap?
   private var interruptionObserver: (any NSObjectProtocol)?
   private var ignoreNextStop = false
   private var isStarting = false
@@ -107,7 +85,7 @@ final class PictureInPictureCoordinator: NSObject, @preconcurrency AVPictureInPi
     controller.canStartPictureInPictureAutomaticallyFromInline = true
     controller.delegate = self
 
-    let frameTap = PictureInPictureFrameTap(layer: videoView.displayLayer)
+    let frameTap = DisplayLayerFrameTap(layer: videoView.displayLayer)
     await mixer.addOutput(frameTap)
     self.frameTap = frameTap
     self.controller = controller

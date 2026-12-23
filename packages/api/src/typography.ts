@@ -8,11 +8,15 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { and, count, desc, eq, gt, lt, lte, sql } from "drizzle-orm";
+import { and, count, desc, eq, gt, inArray, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { recordHostedUsage } from "./hosted-usage";
 import { requireEntitlement } from "./plan";
-import { captionSubtitles, exportVideoFilter } from "./typography-captions";
+import {
+	captionSubtitles,
+	exportVideoFilter,
+	limitCaptions,
+} from "./typography-captions";
 
 const MAX_UPLOAD_BYTES = 1024 * 1024 * 1024;
 const RETENTION_MS = 14 * 24 * 60 * 60_000;
@@ -29,6 +33,8 @@ const TRANSCRIPTION_TIMEOUT_MS = 30 * 60_000;
 const DESIGN_TIMEOUT_MS = 5 * 60_000;
 /** A veryfast 1080x1920 encode of a short-form source takes a few minutes. */
 const EXPORT_TIMEOUT_MS = 30 * 60_000;
+/** Links outlast an editing session: an expired one breaks the open editor. */
+const MEDIA_URL_SECONDS = 12 * 60 * 60;
 /** How often a running job proves its worker is alive. */
 const JOB_HEARTBEAT_MS = 60_000;
 /**
@@ -102,6 +108,10 @@ function requireProject(userId: string, projectId: string) {
 			gt(typographyProject.expiresAt, new Date()),
 		),
 	});
+}
+
+function exportKeyOf(project: { id: string; userId: string }) {
+	return `typography/${project.userId}/${project.id}/export.mp4`;
 }
 
 function titleFromFilename(filename: string) {
@@ -182,17 +192,26 @@ export async function saveTypographyProject(
 	projectId: string,
 	document: TypographyDocument,
 ) {
-	if (!(await requireProject(userId, projectId)))
-		throw new Error("Project not found");
-	await db
+	const project = await requireProject(userId, projectId);
+	if (!project) throw new TypographyError("Project not found", 404);
+	// An editor that never saw the transcript would save an empty one over it.
+	const stored = project.document as TypographyDocument;
+	if (document.words.length === 0 && stored.words.length > 0)
+		throw new TypographyError("A save cannot remove every caption", 409);
+	const [saved] = await db
 		.update(typographyProject)
-		.set({ document, updatedAt: new Date() })
+		// The finished export no longer shows this document.
+		.set({ document, exportKey: null, updatedAt: new Date() })
 		.where(
 			and(
 				eq(typographyProject.id, projectId),
 				eq(typographyProject.userId, userId),
+				eq(typographyProject.state, "ready"),
 			),
-		);
+		)
+		.returning({ id: typographyProject.id });
+	if (!saved)
+		throw new TypographyError("The captions are not ready to edit yet", 409);
 }
 
 export async function finalizeTypographyUpload(
@@ -202,8 +221,8 @@ export async function finalizeTypographyUpload(
 	const project = await requireProject(userId, projectId);
 	if (!project) throw new TypographyError("Project not found", 404);
 	// Each transcription posts the whole source to the provider, so it runs
-	// once per upload rather than once per call.
-	if (project.state !== "uploading") throw uploadAlreadyFinalized();
+	// once per upload rather than once per call, and again only if it failed.
+	if (!CLAIMABLE.includes(project.state)) throw uploadAlreadyFinalized();
 	const asset = await objects.stat(project.sourceKey);
 	if (
 		!videoTypes.has(asset.contentType ?? "") ||
@@ -223,6 +242,11 @@ function uploadAlreadyFinalized() {
 	return new TypographyError("This upload is already being processed", 409);
 }
 
+const CLAIMABLE: Array<(typeof typographyProject.$inferSelect)["state"]> = [
+	"uploading",
+	"failed",
+];
+
 /** Compare-and-set so concurrent finalize calls queue one transcription. */
 export async function claimTypographyUpload(
 	userId: string,
@@ -236,7 +260,7 @@ export async function claimTypographyUpload(
 			and(
 				eq(typographyProject.id, projectId),
 				eq(typographyProject.userId, userId),
-				eq(typographyProject.state, "uploading"),
+				inArray(typographyProject.state, CLAIMABLE),
 				gt(typographyProject.expiresAt, new Date()),
 			),
 		)
@@ -293,7 +317,7 @@ async function transcribeTypographyProject(projectId: string) {
 			emphasis: 0,
 			group: Math.floor(index / 4),
 		}));
-	const designedWords = await designTypography(words);
+	const designedWords = limitCaptions(await designTypography(words));
 	await db
 		.update(typographyProject)
 		.set({
@@ -389,7 +413,7 @@ export async function typographyVideoUrl(userId: string, projectId: string) {
 	if (!project) throw new Error("Project not found");
 	return await objects.presign(project.sourceKey, {
 		method: "GET",
-		expiresIn: 15 * 60,
+		expiresIn: MEDIA_URL_SECONDS,
 	});
 }
 
@@ -452,9 +476,10 @@ export async function requestTypographyExport(
 async function renderTypographyExport(
 	sourceKey: string,
 	outputKey: string,
-	document: TypographyDocument,
+	storedDocument: unknown,
 	projectId: string,
 ) {
+	const document = typographyDocumentSchema.parse(storedDocument);
 	const directory = await mkdtemp(join(tmpdir(), "visp-typography-"));
 	const output = join(directory, "export.mp4");
 	try {
@@ -494,7 +519,13 @@ async function renderTypographyExport(
 		await db
 			.update(typographyProject)
 			.set({ exportKey: outputKey, updatedAt: new Date() })
-			.where(eq(typographyProject.id, projectId));
+			.where(
+				and(
+					eq(typographyProject.id, projectId),
+					// Edited while rendering: the file is already out of date.
+					sql`${typographyProject.document} = ${JSON.stringify(storedDocument)}::jsonb`,
+				),
+			);
 	} finally {
 		await rm(directory, { force: true, recursive: true });
 	}
@@ -594,8 +625,8 @@ export async function runTypographyWorker() {
 				if (project?.state !== "ready") throw new Error("Project is not ready");
 				await renderTypographyExport(
 					project.sourceKey,
-					`typography/${project.userId}/${project.id}/export.mp4`,
-					typographyDocumentSchema.parse(project.document),
+					exportKeyOf(project),
+					project.document,
 					project.id,
 				);
 			}
@@ -644,10 +675,18 @@ export async function typographyExportUrl(userId: string, projectId: string) {
 	if (job?.state === "queued" || job?.state === "processing") return null;
 	if (job?.state === "failed")
 		throw new Error("Export failed. Please try again.");
-	if (!project.exportKey) throw new Error("Export not found");
+	if (!project.exportKey) {
+		if (job?.state === "completed")
+			throw new TypographyError(
+				"The project changed after this export. Export it again.",
+				409,
+			);
+		throw new Error("Export not found");
+	}
 	return await objects.presign(project.exportKey, {
 		method: "GET",
-		expiresIn: 15 * 60,
+		expiresIn: MEDIA_URL_SECONDS,
+		downloadName: `${project.title}.mp4`,
 	});
 }
 
@@ -658,7 +697,8 @@ export async function deleteExpiredTypographyProjects(now = new Date()) {
 	for (const project of expired) {
 		await Promise.all([
 			objects.delete(project.sourceKey),
-			...(project.exportKey ? [objects.delete(project.exportKey)] : []),
+			// Edits clear `exportKey` but leave the file behind.
+			objects.delete(exportKeyOf(project)),
 		]);
 		await db
 			.delete(typographyProject)
