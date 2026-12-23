@@ -4,7 +4,11 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { TypographyDocument } from "./typography";
-import { captionSubtitles, exportVideoFilter } from "./typography-captions";
+import {
+	captionSubtitles,
+	exportVideoFilter,
+	limitCaptions,
+} from "./typography-captions";
 
 const document: TypographyDocument = {
 	version: 1,
@@ -188,4 +192,41 @@ test.skipIf(!hasAss)("HDR sources keep their brightness", () => {
 	} finally {
 		rmSync(directory, { recursive: true, force: true });
 	}
+});
+
+test("a higher intensity emphasises more words", () => {
+	const words = [0, 0.2, 0.5, 0.8, 1].map((emphasis, index) => ({
+		id: String(index),
+		text: "word",
+		start: index,
+		end: index + 1,
+		emphasis,
+		group: index,
+	}));
+	const highlighted = (intensity: number) =>
+		captionSubtitles({ ...document, hook: "", words, intensity })
+			.split("\n")
+			.filter((line) => line.includes("4EDBEC")).length;
+	// 0 and 1 are the editor's explicit off and on, at any intensity.
+	expect([0, 20, 50, 80, 100].map(highlighted)).toEqual([1, 2, 3, 4, 4]);
+});
+
+test("captions stay short whatever groups the design returns", () => {
+	const words = (groups: number[], text = "word") =>
+		groups.map((group, index) => ({
+			id: String(index),
+			text,
+			start: index,
+			end: index + 1,
+			emphasis: 0,
+			group,
+		}));
+	const groups = (input: ReturnType<typeof words>) =>
+		limitCaptions(input).map((word) => word.group);
+	expect(groups(words(Array(14).fill(0)))).toEqual([
+		0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1, 2, 2,
+	]);
+	expect(groups(words([0, 0, 0], "neljätoista-kirj"))).toEqual([0, 1, 2]);
+	// A group number that comes back later is a new caption, not the old one.
+	expect(groups(words([4, 4, 7, 4]))).toEqual([0, 0, 1, 2]);
 });
