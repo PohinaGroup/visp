@@ -164,6 +164,7 @@ jobs:
           VITE_RYBBIT_SITE_ID: ${{ vars.RYBBIT_SITE_ID }}
         run: |
           test -n "$VITE_SERVER_URL"
+          test -n "$VITE_RYBBIT_SITE_ID"
           bun x turbo run build -F server -F web -F admin -F multichat -F typography
           test -f apps/web/.output/server/index.mjs
           test -f apps/admin/dist/index.html

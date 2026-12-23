@@ -335,6 +335,11 @@
 	height: min(calc(100vh - 354px), 570px);
 	max-height: 100%;
 	aspect-ratio: 9 / 16;
+	/*
+	 * Caption sizes below are the export's as a share of its 1080px frame,
+	 * divided by 1.35: ASS sizes a font by its full height, CSS by its em.
+	 */
+	container-type: inline-size;
 	overflow: hidden;
 	border: 1px solid var(--border);
 	border-radius: var(--radius);
@@ -513,15 +518,12 @@
 	z-index: 3;
 	right: 6%;
 	left: 6%;
-	display: flex;
-	flex-wrap: wrap;
-	justify-content: center;
-	gap: 0 0.16em;
+	text-wrap: balance;
 	color: white;
 	font-family: var(--font-display);
 	font-weight: 700;
-	font-size: clamp(20px, 2.8vw, 36px);
-	line-height: 0.98;
+	font-size: 8.24cqw;
+	line-height: 1.35;
 	text-align: center;
 	text-transform: uppercase;
 	text-shadow:
@@ -543,16 +545,16 @@
 	background: #101010cc;
 }
 .style-minimal .caption-preview {
-	top: auto;
-	bottom: 12%;
+	top: 88%;
+	transform: translateY(-100%);
 	font-family: var(--font-sans);
-	font-size: 18px;
+	font-size: 4.08cqw;
 	font-weight: 600;
 	text-transform: none;
 	text-shadow: 0 1px 3px #000;
 }
 .style-tiktok-basic .caption-preview {
-	font-size: 25px;
+	font-size: 5.77cqw;
 }
 .hook-overlay {
 	position: absolute;
@@ -562,7 +564,7 @@
 	right: 8%;
 	color: #fff;
 	font-family: var(--font-display);
-	font-size: 20px;
+	font-size: 4.67cqw;
 	font-weight: 700;
 	text-transform: uppercase;
 	text-align: center;
@@ -636,6 +638,10 @@
 	font-size: 9px;
 	letter-spacing: 0.12em;
 	text-transform: uppercase;
+}
+.timeline-scroll {
+	overflow-x: auto;
+	scrollbar-width: thin;
 }
 .timeline-track {
 	position: relative;
@@ -717,6 +723,27 @@
 	font-weight: 600;
 	text-transform: uppercase;
 	letter-spacing: 0.01em;
+}
+.word-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 6px;
+	margin-top: 12px;
+}
+.word-actions button {
+	border: 1px solid var(--border);
+	border-radius: var(--radius);
+	padding: 7px 9px;
+	color: var(--fg);
+	background: var(--bg);
+	font-size: 11px;
+}
+.word-actions button:hover:enabled {
+	border-color: var(--border-strong);
+}
+.word-actions button:disabled {
+	opacity: 0.45;
+	cursor: default;
 }
 .switch-row {
 	display: flex;
@@ -828,6 +855,9 @@
 }
 .style-dock-label {
 	min-width: 122px;
+}
+.style-dock-label .eyebrow {
+	display: block;
 }
 .style-dock-label strong {
 	font-family: var(--font-display);
@@ -1020,6 +1050,92 @@
 		min-height: 580px;
 	}
 	.editor-stage {
-		grid-template-rows: 38px minmax(0, 1fr) 42px 93px;
+		grid-template-rows: 38px minmax(0, 1fr) 42px 105px;
+	}
+}
+
+/* One column, preview first: phones, tablets, and narrow windows. */
+@media (max-width: 1023px) {
+	.topbar {
+		height: auto;
+		grid-template-columns: minmax(0, 1fr) auto;
+		gap: 10px;
+		padding: 12px 16px;
+	}
+	.project-title {
+		justify-self: end;
+		min-width: 0;
+	}
+	.project-name {
+		max-width: 26vw;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+	}
+	.topbar-actions {
+		grid-column: 1 / -1;
+		flex-wrap: wrap;
+	}
+	.chain-strip {
+		gap: 8px;
+		padding: 0 16px;
+	}
+	.chain-node {
+		letter-spacing: 0.06em;
+	}
+	.workspace {
+		height: auto;
+		min-height: 0;
+		grid-template-columns: minmax(0, 1fr);
+		grid-template-rows: none;
+	}
+	.editor-stage {
+		order: -1;
+		grid-template-rows: 42px auto 52px 105px;
+		padding: 0 16px 16px;
+	}
+	.phone-preview {
+		height: min(58vh, 570px);
+	}
+	.play-button {
+		width: 40px;
+		height: 40px;
+	}
+	.transcript-panel,
+	.inspector {
+		border: 0;
+		border-top: 1px solid var(--border);
+	}
+	.transcript-copy {
+		max-height: 200px;
+	}
+	.word-actions button {
+		min-height: 40px;
+	}
+	/* iOS zooms the page into any field below 16px. */
+	.field-label input[type="number"],
+	.field-label textarea,
+	.project-picker {
+		font-size: 16px;
+		letter-spacing: 0;
+	}
+	.style-dock {
+		height: auto;
+		flex-direction: column;
+		align-items: stretch;
+		gap: 10px;
+		padding: 14px 16px;
+	}
+	.style-list {
+		overflow-x: auto;
+	}
+	.style-card {
+		flex: none;
+	}
+	.notice {
+		left: 16px;
+		right: 16px;
+		bottom: 16px;
+		justify-content: space-between;
 	}
 }

@@ -50,7 +50,9 @@ export function captionSubtitles(document: TypographyDocument) {
 		if (!phraseWords) continue;
 		const phrase = phraseWords
 			.map((word) => {
-				const emphasized = word.emphasis * 100 >= document.intensity;
+				const emphasized =
+					word.emphasis > 0 &&
+					Math.round(word.emphasis * 100) >= 100 - document.intensity;
 				const yellow =
 					emphasized || (document.style === "Karaoke" && word.id === active.id);
 				return `{\\fs${Math.round(size * (emphasized ? 1.12 : 1))}\\1c&H${yellow ? "4EDBEC" : "FFFFFF"}&}${literal(minimal ? word.text : word.text.toUpperCase())}`;
@@ -89,4 +91,31 @@ export function exportVideoFilter(
 		"format=yuv420p",
 		`ass=filename=${subtitles}:fontsdir=${fonts}`,
 	].join(",");
+}
+
+const MAX_CAPTION_WORDS = 6;
+const MAX_CAPTION_CHARACTERS = 32;
+
+/**
+ * Renumbers captions in speaking order and breaks up long ones. The design
+ * model picks the groups, and nothing stops it from returning a single one.
+ */
+export function limitCaptions(words: TypographyDocument["words"]) {
+	let group = -1;
+	let count = 0;
+	let characters = 0;
+	return words.map((word, index) => {
+		if (
+			word.group !== words[index - 1]?.group ||
+			count >= MAX_CAPTION_WORDS ||
+			characters + word.text.length > MAX_CAPTION_CHARACTERS
+		) {
+			group++;
+			count = 0;
+			characters = 0;
+		}
+		count++;
+		characters += word.text.length + 1;
+		return { ...word, group };
+	});
 }

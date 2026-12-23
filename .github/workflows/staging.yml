@@ -1,16 +1,16 @@
 name: Staging
 
-#on:
-#  push:
-#    branches: [main]
-#  pull_request:
-#    branches: [main]
-#  workflow_dispatch:
-#    inputs:
-#      force:
-#        description: Restart relay media services even while streams are live
-#        type: boolean
-#        default: false
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main, staging]
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Restart relay media services even while streams are live
+        type: boolean
+        default: false
 
 permissions:
   contents: read

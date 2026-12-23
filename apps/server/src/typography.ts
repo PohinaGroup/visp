@@ -117,8 +117,9 @@ export const typographyRoutes = new Elysia({ name: "typography-routes" })
 			try {
 				await saveTypographyProject(id, project.data.id, input.data.document);
 				return { ok: true };
-			} catch {
-				return status(404, { error: "Project not found" });
+			} catch (error) {
+				const { code, error: message } = failure(error, "Save failed");
+				return status(code, { error: message });
 			}
 		},
 	)
@@ -186,6 +187,8 @@ export const typographyRoutes = new Elysia({ name: "typography-routes" })
 				const url = await typographyExportUrl(id, project.data.id);
 				return url ? { url } : status(202, { url: null });
 			} catch (error) {
+				if (error instanceof TypographyError)
+					return status(error.status, { error: error.message });
 				const message =
 					error instanceof Error ? error.message : "Export failed";
 				if (message === "Project not found" || message === "Export not found")
