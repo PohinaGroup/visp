@@ -1,128 +1,9 @@
 import * as UI from "@expo/ui";
-import { useCallback, useEffect, useRef, useState } from "react";
-import {
-	AppState,
-	Platform,
-	Pressable,
-	StyleSheet,
-	Text,
-	View,
-} from "react-native";
-import VispSrtModule from "../../modules/visp-srt/src/VispSrtModule";
-import { apiClient } from "../lib/backend";
+import { Pressable, StyleSheet, Text, View } from "react-native";
+import type { ObsControl } from "../lib/use-obs-control";
 
-export type ObsStatus = Awaited<ReturnType<typeof apiClient.obs.status.query>>;
-
-export function ObsControls({
-	onError,
-	onStatusChange,
-}: {
-	onError: (message: string) => void;
-	onStatusChange: (status: ObsStatus | undefined) => void;
-}) {
-	const [busy, setBusy] = useState(false);
-	const [scenesOpen, setScenesOpen] = useState(false);
-	const [status, setStatus] = useState<ObsStatus>();
-	const inFlight = useRef(false);
-
-	// The 3s poll returns a fresh object every tick. Keeping the previous
-	// identity when nothing changed stops a re-render of the whole stream screen,
-	// a Watch snapshot push, and a native listener swap every 3 seconds.
-	const updateStatus = useCallback((next: ObsStatus | undefined) => {
-		setStatus((current) =>
-			JSON.stringify(current) === JSON.stringify(next) ? current : next,
-		);
-	}, []);
-
-	useEffect(() => {
-		onStatusChange(status);
-	}, [onStatusChange, status]);
-
-	useEffect(() => {
-		let active = true;
-		let appActive = AppState.currentState === "active";
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const refresh = async () => {
-			if (!active || !appActive) return;
-			let nextInterval = 3_000;
-			try {
-				const next = await apiClient.obs.status.query();
-				if (active) {
-					updateStatus(next);
-					if (!next.configured) nextInterval = 30_000;
-				}
-			} catch {
-				if (active) {
-					updateStatus(undefined);
-					nextInterval = 10_000;
-				}
-			} finally {
-				if (active && appActive) {
-					timer = setTimeout(() => void refresh(), nextInterval);
-				}
-			}
-		};
-		const subscription = AppState.addEventListener("change", (nextState) => {
-			appActive = nextState === "active";
-			clearTimeout(timer);
-			timer = undefined;
-			if (appActive && active) {
-				void refresh();
-			}
-		});
-		if (appActive) void refresh();
-		return () => {
-			active = false;
-			clearTimeout(timer);
-			subscription.remove();
-		};
-	}, [updateStatus]);
-
-	const switchScene = useCallback(
-		(scene: string, requestId?: string) => {
-			if (inFlight.current || status?.pending || !status?.connected) {
-				if (requestId) {
-					VispSrtModule.replyToWatchSceneCommand(
-						requestId,
-						"OBS is busy or offline",
-					);
-				}
-				return;
-			}
-			inFlight.current = true;
-			setBusy(true);
-			apiClient.obs.setScene
-				.mutate({ scene })
-				.then((next) => {
-					updateStatus(next);
-					setScenesOpen(false);
-					if (requestId)
-						VispSrtModule.replyToWatchSceneCommand(requestId, null);
-				})
-				.catch((error) => {
-					const message =
-						error instanceof Error ? error.message : "OBS scene switch failed";
-					onError(message);
-					if (requestId)
-						VispSrtModule.replyToWatchSceneCommand(requestId, message);
-				})
-				.finally(() => {
-					inFlight.current = false;
-					setBusy(false);
-				});
-		},
-		[onError, status, updateStatus],
-	);
-
-	useEffect(() => {
-		if (Platform.OS !== "ios") return;
-		const subscription = VispSrtModule.addListener(
-			"onWatchSceneCommand",
-			({ requestId, scene }) => switchScene(scene, requestId),
-		);
-		return () => subscription.remove();
-	}, [switchScene]);
-
+export function ObsControls({ control }: { control: ObsControl }) {
+	const { busy, scenesOpen, setScenesOpen, status, switchScene } = control;
 	if (!status?.configured) return null;
 	const disabled = busy || status.pending || !status.connected;
 	const streamLabel = !status.connected
@@ -144,22 +25,7 @@ export function ObsControls({
 					accessibilityRole="button"
 					accessibilityState={{ disabled }}
 					disabled={disabled}
-					onPress={() => {
-						inFlight.current = true;
-						setBusy(true);
-						apiClient.obs.setStreaming
-							.mutate({ streaming: !status.streaming })
-							.then(updateStatus)
-							.catch((error) =>
-								onError(
-									error instanceof Error ? error.message : "OBS command failed",
-								),
-							)
-							.finally(() => {
-								inFlight.current = false;
-								setBusy(false);
-							});
-					}}
+					onPress={control.toggleStreaming}
 					style={({ pressed }) => [
 						styles.button,
 						status.streaming && styles.stopButton,

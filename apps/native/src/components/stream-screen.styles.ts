@@ -24,6 +24,15 @@ export const streamScreenStyles = StyleSheet.create({
 	container: { backgroundColor: "#07090d", flex: 1 },
 	controls: { flex: 1, justifyContent: "space-between", paddingHorizontal: 20 },
 	detailsScroll: { alignSelf: "stretch", flexShrink: 1 },
+	// The open Duo's deck sits on the flat screen colour, not on a picture, so
+	// the overlay's translucent fills vanish there. Deck-only surface: the
+	// input panel fill and the hairline border the setup screens use.
+	deckLiveButton: { minWidth: 136 },
+	deckSurface: {
+		backgroundColor: "#151922",
+		borderColor: "rgba(255,255,255,0.14)",
+		borderWidth: 1,
+	},
 	focusSurface: {
 		bottom: 0,
 		left: 0,
@@ -31,6 +40,7 @@ export const streamScreenStyles = StyleSheet.create({
 		right: 0,
 		top: 0,
 	},
+	exposureButtons: { flexDirection: "row", gap: 8 },
 	exposureControls: { alignItems: "center", gap: 6, width: 220 },
 	exposureLabel: { color: "rgba(255,255,255,0.72)", fontSize: 11 },
 	focusLockButton: {

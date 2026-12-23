@@ -45,16 +45,21 @@ export function watchHinge(
 	return () => subscription.remove();
 }
 
+/** The hinge is open: the inner display is the one in use. */
+export function isHingeOpen(status: HingeStatus | null): boolean {
+	return status === "fullyOpen" || status === "partiallyOpen";
+}
+
 /**
- * The Duo's inner display refuses an interface lock without rotating (on SDK 58
- * `lockAsync` still resolves), so the rotate button does nothing there. Hide it
- * only on a hinge device with the hinge open; closed means the outer display,
- * where the lock is honoured.
+ * Hide the rotate button on a hinge device with the hinge open. The app holds
+ * an interface lock only while the hinge is closed (the outer display honours
+ * it; a lock held on the inner display lies the panes on their side), so with
+ * the hinge open there is no lock for the button to change.
  */
 export function showOrientationButton(
 	hinged: boolean,
 	status: HingeStatus | null,
 ): boolean {
 	if (!hinged) return true;
-	return status !== "fullyOpen" && status !== "partiallyOpen";
+	return !isHingeOpen(status);
 }

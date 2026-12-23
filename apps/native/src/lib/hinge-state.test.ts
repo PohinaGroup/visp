@@ -2,6 +2,7 @@ import { describe, expect, mock, test } from "bun:test";
 import {
 	type HingeDevice,
 	hingeDeviceFrom,
+	isHingeOpen,
 	NO_HINGE_DEVICE,
 	nextHingeDevice,
 	showOrientationButton,
@@ -126,5 +127,15 @@ describe("showOrientationButton", () => {
 		expect(showOrientationButton(true, "partiallyOpen")).toBe(false);
 		expect(showOrientationButton(true, "unknown")).toBe(true);
 		expect(showOrientationButton(true, null)).toBe(true);
+	});
+});
+
+describe("isHingeOpen", () => {
+	test("fullyOpen and partiallyOpen are open, everything else is not", () => {
+		expect(isHingeOpen("fullyOpen")).toBe(true);
+		expect(isHingeOpen("partiallyOpen")).toBe(true);
+		expect(isHingeOpen("closed")).toBe(false);
+		expect(isHingeOpen("unknown")).toBe(false);
+		expect(isHingeOpen(null)).toBe(false);
 	});
 });
