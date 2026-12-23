@@ -138,6 +138,8 @@ disconnecting either side behaves as expected. Only then install
 	previous commit. Pass `--force` (or set `VISP_RELAY_RELEASE_FORCE=1`) to
 	restart anyway. From CI: put `[relay-force]` in the GitHub release notes,
 	or tick **force** on a manual staging run.
+	The [always-on showcase](#always-on-showcase-channel-optional) is not
+	counted while its unit is running: it restarts with MediaMTX.
 
 	Deploy this relay script before enabling the per-user **BRB highlights**
 	flag. Roll back by disabling that flag: new holds use the still card, uploaded
