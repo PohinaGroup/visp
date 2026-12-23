@@ -12,6 +12,7 @@ import {
 	typographyVideoUrl,
 } from "@VISP/api/typography";
 import { getUserSession } from "@VISP/auth";
+import { env } from "@VISP/env/server";
 import { Elysia } from "elysia";
 import { z } from "zod";
 
@@ -70,6 +71,10 @@ function failure(error: unknown, fallback: string) {
 }
 
 export const typographyRoutes = new Elysia({ name: "typography-routes" })
+	// The portal's login only returns to its own paths; this one leads back here.
+	.get("/api/typography/open", ({ redirect }) =>
+		redirect(env.TYPOGRAPHY_ORIGIN ?? "https://typography.visp-stream.com"),
+	)
 	.get("/api/typography/projects", async ({ request, status }) => {
 		const id = await userId(request.headers);
 		if (!id) return status(401, { error: "Authentication required" });
