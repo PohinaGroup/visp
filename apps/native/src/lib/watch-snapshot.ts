@@ -21,6 +21,8 @@ export type WatchSnapshot = {
 		reconnectAttempt?: number;
 	};
 	chat: {
+		/** The phone's chat overlay is hidden. The Watch ignores this. */
+		hidden?: boolean;
 		statuses: Partial<Record<ChatProvider, ChatProviderStatus["state"]>>;
 		messages: Array<{
 			id: string;
@@ -44,6 +46,7 @@ export type WatchSnapshot = {
 
 export function buildWatchSnapshot({
 	audioTier,
+	chatHidden = false,
 	configuration,
 	liveStartedAt,
 	message,
@@ -56,6 +59,7 @@ export function buildWatchSnapshot({
 	updatedAt = Date.now(),
 }: {
 	audioTier: AudioTier;
+	chatHidden?: boolean;
 	configuration?: VideoConfiguration;
 	liveStartedAt?: number;
 	message?: string;
@@ -81,6 +85,7 @@ export function buildWatchSnapshot({
 			reconnectAttempt,
 		},
 		chat: {
+			hidden: chatHidden,
 			statuses,
 			messages: messages.slice(-3).map((chatMessage) => ({
 				id: chatMessage.id,

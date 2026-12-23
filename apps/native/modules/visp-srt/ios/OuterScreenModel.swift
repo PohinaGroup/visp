@@ -23,7 +23,7 @@ struct OuterScreenModel: Equatable {
       stateLabel: stateLabel,
       elapsed: stream.state == "live" ? stream.liveStartedAt.map { formatElapsed(since: $0, now: now) } : nil,
       audioTier: stream.audioTier,
-      messages: Array(snapshot.chat.messages.suffix(5))
+      messages: snapshot.chat.hidden == true ? [] : Array(snapshot.chat.messages.suffix(5))
     )
   }
 

@@ -14,6 +14,7 @@ const WATCH_SYNC_MIN_INTERVAL_MS = 1_000;
  */
 export function useWatchSnapshotSync({
 	audioTier,
+	chatHidden,
 	configuration,
 	liveStartedAt,
 	message,
@@ -33,6 +34,7 @@ export function useWatchSnapshotSync({
 		if (!IS_IOS) return;
 		const snapshot = buildWatchSnapshot({
 			audioTier,
+			chatHidden,
 			configuration,
 			liveStartedAt,
 			message,
@@ -77,6 +79,7 @@ export function useWatchSnapshotSync({
 		}
 	}, [
 		audioTier,
+		chatHidden,
 		configuration,
 		liveStartedAt,
 		message,

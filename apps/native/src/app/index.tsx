@@ -535,6 +535,7 @@ export default function Index() {
 
 	useWatchSnapshotSync({
 		audioTier,
+		chatHidden: chatOverlayMode === "hidden",
 		configuration,
 		liveStartedAt,
 		message,

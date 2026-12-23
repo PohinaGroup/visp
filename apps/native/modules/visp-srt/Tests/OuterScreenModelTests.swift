@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import VispSrtPolicy
 
-private func snapshot(state: String, liveStartedAt: Double?, messages: Int, audioTier: Int = 2) throws -> Data {
+private func snapshot(state: String, liveStartedAt: Double?, messages: Int, audioTier: Int = 2, chatHidden: Bool? = nil) throws -> Data {
   try JSONEncoder().encode(WatchSnapshot(
     version: WatchSnapshot.supportedVersion,
     updatedAt: 0,
@@ -14,7 +14,8 @@ private func snapshot(state: String, liveStartedAt: Double?, messages: Int, audi
       statuses: [:],
       messages: (0..<messages).map {
         WatchChatMessage(id: String($0), provider: "twitch", senderName: "viewer", senderColor: "#ffffff", badges: [], text: "hi")
-      }
+      },
+      hidden: chatHidden
     ),
     viewers: nil,
     obs: nil
@@ -61,4 +62,19 @@ private func snapshot(state: String, liveStartedAt: Double?, messages: Int, audi
 @Test func undecodableOrMissingSnapshotsGiveTheEmptyModel() {
   #expect(OuterScreenModel.make(from: nil, now: .now) == .empty)
   #expect(OuterScreenModel.make(from: Data("{\"version\":2}".utf8), now: .now) == .empty)
+}
+
+@Test func hiddenChatGivesNoMessages() throws {
+  let data = try snapshot(state: "live", liveStartedAt: 0, messages: 3, chatHidden: true)
+  #expect(OuterScreenModel.make(from: data, now: .now).messages.isEmpty)
+}
+
+@Test func visibleOrUnmarkedChatKeepsMessages() throws {
+  let visible = try snapshot(state: "live", liveStartedAt: 0, messages: 2, chatHidden: false)
+  #expect(OuterScreenModel.make(from: visible, now: .now).messages.count == 2)
+
+  // The encoder drops a nil `hidden`, so this is JSON without the key.
+  let unmarked = try snapshot(state: "live", liveStartedAt: 0, messages: 2)
+  #expect(!String(decoding: unmarked, as: UTF8.self).contains("hidden"))
+  #expect(OuterScreenModel.make(from: unmarked, now: .now).messages.count == 2)
 }
